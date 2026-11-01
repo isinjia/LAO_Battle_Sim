@@ -588,6 +588,13 @@
       ctx.beginPath(); ctx.arc(cx, cy, SKP.ringR, 0, Math.PI * 2); ctx.strokeStyle = sel ? '#fff1b0' : '#e8b830'; ctx.lineWidth = 3; ctx.stroke();
       ctx.beginPath(); ctx.arc(cx, cy, SKP.circleR - 1, -Math.PI * 0.62, Math.PI * 0.12); ctx.strokeStyle = 'rgba(255,244,210,0.95)'; ctx.lineWidth = 3; ctx.stroke();
       if (sel) { ctx.beginPath(); ctx.arc(cx, cy, SKP.circleR + 4, 0, Math.PI * 2); ctx.strokeStyle = 'rgba(255,200,80,0.7)'; ctx.lineWidth = 4; ctx.stroke(); }
+      // 확인 대상 스킬(주소 인자 focusSkill): 하늘색 겹테로 강조하고 상자 밑에 "확인 대상" 표기
+      if (kind === 'skill' && sk && C.setup.focusSkill === sk.key) {
+        ctx.save(); ctx.globalAlpha = 1; ctx.shadowColor = 'rgba(94,200,240,0.9)'; ctx.shadowBlur = 18;
+        ctx.beginPath(); ctx.arc(cx, cy, SKP.circleR + 9, 0, Math.PI * 2); ctx.strokeStyle = '#5ec8f0'; ctx.lineWidth = 4; ctx.stroke(); ctx.shadowBlur = 0;
+        text(ctx, '확인 대상', cx, cy - SKP.circleR - 16, { size: 18, align: 'center', color: '#5ec8f0' });
+        ctx.restore();
+      }
       // 쿨다운 배지
       if (cd) { ctx.beginPath(); ctx.arc(cx + 45, cy + 27, 13, 0, Math.PI * 2); ctx.fillStyle = '#15171c'; ctx.fill(); ctx.strokeStyle = '#e8b830'; ctx.lineWidth = 2; ctx.stroke(); text(ctx, String(sk.cooldownLeft), cx + 45, cy + 28, { size: 18, align: 'center', outline: false }); }
       // AP 배지 / Move / Wait

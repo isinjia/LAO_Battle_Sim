@@ -96,7 +96,7 @@
       .sort((a, b) => (b.rig - a.rig) || a.name.localeCompare(b.name, 'ko') || a.key.localeCompare(b.key));
     MOBMAP = Object.fromEntries(MOBS.map((m) => [m.key, m]));
   }
-  const pcName = (k) => (PCMAP[k] || {}).name || k;
+  const pcName = (k) => (PCMAP[k] || {}).name || L.name((L.T('Table_PC', k) || {}).Name, k);
   const mobName = (k) => (MOBMAP[k] || {}).name || L.name((L.T('Table_Monster', k) || {}).Name, k);
   const unitName = (u) => (u ? (u.name || u.key) : '-');
   const skillName = (key) => { const t = key && L.T('Table_Skill', key); return t ? L.name(t.SkillName, key) : key || ''; };
@@ -115,7 +115,9 @@
   // ---------------------------------------------------------------- 상태
   const DEFAULT_ALLY = [['Char_BR_PA00EL_N', 5], ['Char_BR_Amy_N', 2], ['Char_PECS_MightyR_N', 8], ['Char_3P_ConstantiaS2_N', 4], ['Char_3P_Daphne_N', 1]];
   const DEFAULT_ENEMY = [['MOB_MP_NightChick_N', 0], ['MOB_MP_NightChick_N', 6], ['MOB_MP_BigChick_N', 3], ['MOB_MP_Legion_N', 2], ['MOB_MP_Legion_N', 8]];
-  const setup = { ally: {}, enemy: {}, seed: 1, maxActions: 2000, speed: 1, bg: 'route', aspect: 2340, autoResolution: true }; // 원작 UI 는 긴 화면(19.5:9) 기준으로 배치되어 있다
+  // stageKey 가 있으면 수동 적 배치 대신 그 스테이지의 웨이브(엔진 Table_MapStage*)로 전투한다. mode: 'stage'(본편) | 'ew'(외전) | 'iw'(이벤트)
+  // focusSkill: 주소 인자로 받은 "확인 대상 스킬" 키(저장하지 않음, 이번 열기에서만 강조)
+  const setup = { ally: {}, enemy: {}, seed: 1, maxActions: 2000, speed: 1, bg: 'route', aspect: 2340, autoResolution: true, stageKey: null, mode: 'stage', focusSkill: null }; // 원작 UI 는 긴 화면(19.5:9) 기준으로 배치되어 있다
   const S = { battle: null, lastLog: 0, pending: null, pendingSel: null, manual: null, preview: null, lastPreview: null, forcePause: false,
     playing: false, timer: null, intents: new Map(), dryRun: false, anims: new Map(), log: [], lastAction: null, result: null };
 
@@ -129,39 +131,133 @@
 
   // ---------------------------------------------------------------- 배치
   function defaultSetup() {
-    setup.ally = {}; setup.enemy = {};
+    setup.ally = {}; setup.enemy = {}; setup.stageKey = null; setup.mode = 'stage';
     for (const [k, pos] of DEFAULT_ALLY) if (PCMAP[k]) setup.ally[pos] = Object.assign(L.stats.defaultSpec(k) || { key: k, grade: 3, skillLevels: [] }, { level: 50, skillLevels: new Array(((L.stats.defaultSpec(k) || {}).skillLevels || []).length || 5).fill(5) });
     for (const [k, pos] of DEFAULT_ENEMY) if (L.T('Table_Monster', k)) setup.enemy[pos] = { key: k, level: 70 };
   }
-  function saveSetup() { store.set(KEY_SETUP, { ally: setup.ally, enemy: setup.enemy, seed: setup.seed, maxActions: setup.maxActions, speed: setup.speed, bg: setup.bg, aspect: setup.aspect, autoResolution: setup.autoResolution }); emit('setup'); }
+  function saveSetup() { store.set(KEY_SETUP, { ally: setup.ally, enemy: setup.enemy, seed: setup.seed, maxActions: setup.maxActions, speed: setup.speed, bg: setup.bg, aspect: setup.aspect, autoResolution: setup.autoResolution, stageKey: setup.stageKey || null, mode: setup.mode || 'stage' }); emit('setup'); }
+  // 아군으로 쓸 수 있는 키: 배치 목록(PCMAP, SD 리그 있는 전투원)에 없어도 Table_PC 에 있으면 받는다(리그가 없으면 이름표로 그려진다)
+  const pcUsable = (k) => !!(k && (PCMAP[k] || (num(L.T('Table_PC', k), 'IsUse') === 1 && num(L.T('Table_PC', k), 'IsHavingTurn') === 1)));
   function restoreSetup() {
     const s = store.get(KEY_SETUP); if (!s) return false;
-    const al = {}; for (const [p, v] of Object.entries(s.ally || {})) if (v && PCMAP[v.key] && +p >= 0 && +p <= 8) al[p] = v;
+    const al = {}; for (const [p, v] of Object.entries(s.ally || {})) if (v && pcUsable(v.key) && +p >= 0 && +p <= 8) al[p] = v;
     const en = {}; for (const [p, v] of Object.entries(s.enemy || {})) if (v && L.T('Table_Monster', v.key) && +p >= 0 && +p <= 8) en[p] = v;
-    if (!Object.keys(al).length && !Object.keys(en).length) return false;
-    setup.ally = al; setup.enemy = en; if (s.seed) setup.seed = +s.seed; if (s.maxActions) setup.maxActions = +s.maxActions; if (s.speed) setup.speed = +s.speed; if (s.bg) setup.bg = s.bg; if (s.aspect) setup.aspect = +s.aspect; setup.autoResolution = s.autoResolution !== false;
+    const mode = STAGE_MODES[s.mode] ? s.mode : 'stage', stageKey = s.stageKey && stageRow(s.stageKey, mode) ? s.stageKey : null;
+    if (!Object.keys(al).length && !Object.keys(en).length && !stageKey) return false;
+    setup.ally = al; setup.enemy = en; setup.stageKey = stageKey; setup.mode = mode; if (s.seed) setup.seed = +s.seed; if (s.maxActions) setup.maxActions = +s.maxActions; if (s.speed) setup.speed = +s.speed; if (s.bg) setup.bg = s.bg; if (s.aspect) setup.aspect = +s.aspect; setup.autoResolution = s.autoResolution !== false;
     return true;
   }
   function newAllySpec(k, level) { return Object.assign(L.stats.defaultSpec(k) || { key: k, grade: 1, skillLevels: [] }, { level: level || 50, skillLevels: ((L.stats.defaultSpec(k) || {}).skillLevels || [1]).map(() => 5) }); }
   const squadSpecs = () => Object.entries(setup.ally).map(([pos, s]) => Object.assign({}, L.stats.defaultSpec(s.key) || { key: s.key }, s, { gridPos: +pos }));
   const enemyWave = () => Object.entries(setup.enemy).map(([pos, e]) => ({ key: e.key, level: e.level || 1, gridPos: +pos }));
 
+  // ---------------------------------------------------------------- 스테이지 모드 (엔진이 Table_MapStage* 의 웨이브로 적을 만든다)
+  const STAGE_MODES = { stage: { table: 'Table_MapStage', name: '본편' }, ew: { table: 'Table_MapStageEW', name: '외전' }, iw: { table: 'Table_MapStageIW', name: '이벤트' } };
+  const stageRow = (key, mode) => (key ? L.T((STAGE_MODES[mode] || STAGE_MODES.stage).table, key) : null) || null;
+  const stageKeys = (mode) => Object.keys(L.T((STAGE_MODES[mode] || STAGE_MODES.stage).table) || {});
+  // 표시 이름: 번호(StageIdxString) + 이름 열(StageName → 번역표). 번역이 없으면 키
+  function stageName(key, mode) {
+    const r = stageRow(key, mode); if (!r) return key || '';
+    const nm = str(r, 'StageName') ? L.name(str(r, 'StageName'), '') : '';
+    const idx = str(r, 'StageIdxString');
+    const label = nm && nm !== str(r, 'StageName') ? nm : '';
+    return [idx, label].filter(Boolean).join(' ') || key;
+  }
+  // 웨이브 수: 엔진 buildWaves 와 같은 규칙(WaveMobGroup1..9 중 비어 있지 않은 것 + BossMobGroup, 이벤트는 1개)
+  function stageWaveCount(key, mode) {
+    const r = stageRow(key, mode); if (!r) return 0;
+    if (mode === 'iw') return str(r, 'IW_MobGroup') ? 1 : 0;
+    let n = 0; for (let i = 1; i <= 9; i++) if (list(r, 'WaveMobGroup' + i).length) n++;
+    if (list(r, 'BossMobGroup').length) n++;
+    return n;
+  }
+  function setStage(key, mode) {
+    mode = STAGE_MODES[mode] ? mode : 'stage';
+    if (!key) { setup.stageKey = null; setup.mode = mode; saveSetup(); return true; }
+    if (!stageRow(key, mode)) { emit('status', `스테이지 키를 찾을 수 없습니다: ${key} (${STAGE_MODES[mode].name})`); return false; }
+    if (!stageWaveCount(key, mode)) { emit('status', `이 스테이지에는 웨이브가 없어 전투할 수 없습니다: ${key}`); return false; }
+    setup.stageKey = key; setup.mode = mode; saveSetup(); return true;
+  }
+  const clearStage = () => setStage(null, setup.mode);
+  // 전투 생성 인자: 스테이지가 있으면 엔진이 웨이브를 만들고, 없으면 수동 적 배치를 1웨이브로 넣는다
+  function battleSetup(seed, maxActions) {
+    const base = { mode: setup.mode || 'stage', squad: squadSpecs(), seed, logEnabled: true, options: { maxActions } };
+    if (setup.stageKey) return Object.assign(base, { stageKey: setup.stageKey });
+    return Object.assign(base, { stageKey: null, mode: 'stage', customWaves: [enemyWave()] });
+  }
+  const enemySummary = () => (setup.stageKey ? `스테이지 ${stageName(setup.stageKey, setup.mode)} (${STAGE_MODES[setup.mode || 'stage'].name}, 웨이브 ${stageWaveCount(setup.stageKey, setup.mode)}개)` : enemyWave().map((m) => `${mobName(m.key)} 레벨 ${m.level}`).join(', '));
+
+  // ---------------------------------------------------------------- 주소 인자로 배치 받기: sandbox.html?setup=<base64url(JSON)>
+  //  JSON: { ally:{칸:{key,level,grade,skillLevels,...}}, enemy:{칸:{key,level}}, stageKey, mode, seed, focusSkill }
+  //  다른 도구(테이블 편집기)가 스킬을 고친 뒤 "시뮬레이터에서 확인" 으로 열어 준다. 배치만 채우고 전투는 자동으로 시작하지 않는다.
+  function decodeSetupParam(s) {
+    let t = String(s || '').replace(/-/g, '+').replace(/_/g, '/'); while (t.length % 4) t += '=';
+    const bin = atob(t); const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    return JSON.parse(new TextDecoder('utf-8').decode(bytes));
+  }
+  function applySetupJson(j) {
+    const notes = [];
+    if (!j || typeof j !== 'object') throw new Error('배치 JSON 이 객체가 아닙니다');
+    const al = {}, en = {};
+    for (const [p, v] of Object.entries(j.ally || {})) {
+      const pos = +p; if (!(pos >= 0 && pos <= 8) || !v || !v.key) { notes.push(`아군 칸 ${p} 무시`); continue; }
+      if (!pcUsable(v.key)) { notes.push(`아군 키 없음: ${v.key}`); continue; }
+      if (Object.keys(al).length >= 5) { notes.push(`아군 5명 초과 무시: ${v.key}`); continue; }
+      const spec = newAllySpec(v.key, +v.level || 50);
+      for (const k of Object.keys(v)) if (k !== 'key' && v[k] !== undefined && v[k] !== null) spec[k] = v[k]; // grade·skillLevels·promotion 등 주어진 것만 덧씌운다
+      if (Array.isArray(spec.skillLevels)) spec.skillLevels = spec.skillLevels.map((x) => Math.max(1, parseInt(x, 10) || 1));
+      al[pos] = spec;
+    }
+    for (const [p, v] of Object.entries(j.enemy || {})) {
+      const pos = +p; if (!(pos >= 0 && pos <= 8) || !v || !v.key) { notes.push(`적 칸 ${p} 무시`); continue; }
+      if (!L.T('Table_Monster', v.key)) { notes.push(`몬스터 키 없음: ${v.key}`); continue; }
+      en[pos] = { key: v.key, level: +v.level || 1 };
+    }
+    const mode = STAGE_MODES[j.mode] ? j.mode : 'stage';
+    let stageKey = null;
+    if (j.stageKey) { if (stageRow(j.stageKey, mode) && stageWaveCount(j.stageKey, mode)) stageKey = j.stageKey; else notes.push(`스테이지 키 없음(또는 웨이브 없음): ${j.stageKey}`); }
+    // 아군이 하나도 없으면 기존 저장 배치의 아군을, 적도 스테이지도 없으면 기존 적 배치를 유지한다
+    const had = restoreSetup();
+    if (Object.keys(al).length) setup.ally = al; else if (!had || !Object.keys(setup.ally).length) { defaultSetup(); notes.push('아군이 없어 기본 아군 배치를 씁니다'); }
+    if (stageKey) { setup.stageKey = stageKey; setup.mode = mode; if (Object.keys(en).length) setup.enemy = en; }
+    else if (Object.keys(en).length) { setup.enemy = en; setup.stageKey = null; }
+    else if (!Object.keys(setup.enemy).length && !setup.stageKey) { const keep = setup.ally; defaultSetup(); setup.ally = keep; notes.push('적이 없어 기본 적 배치를 씁니다'); }
+    if (j.seed !== undefined && +j.seed) setup.seed = +j.seed;
+    setup.focusSkill = j.focusSkill && L.T('Table_Skill', j.focusSkill) ? String(j.focusSkill) : null;
+    if (j.focusSkill && !setup.focusSkill) notes.push(`확인 대상 스킬 키 없음: ${j.focusSkill}`);
+    return notes;
+  }
+  function applySetupFromUrl() {
+    let q; try { q = new URLSearchParams(location.search).get('setup'); } catch (e) { q = null; }
+    if (!q) return false;
+    let notes = null;
+    try { notes = applySetupJson(decodeSetupParam(q)); saveSetup(); }
+    catch (e) { console.error('주소 인자 setup 적용 실패', e); emit('status', '주소의 배치 인자를 읽지 못했습니다: ' + (e && e.message)); return false; }
+    finally { try { const u = new URL(location.href); u.searchParams.delete('setup'); history.replaceState(null, '', u.pathname + (u.search || '') + u.hash); } catch (e) { /* 주소 정리 실패는 무시 */ } }
+    const head = `주소 인자로 배치를 받았습니다 — 아군 ${Object.keys(setup.ally).length}명, 적: ${enemySummary()}${setup.focusSkill ? `, 확인 대상 스킬: ${skillName(setup.focusSkill)}` : ''}`;
+    const msg = notes.length ? `${head} · 건너뜀: ${notes.join(', ')}` : head;
+    logLine(notes.length ? 'issue' : 'sys', `<b>${esc(head)}</b>${notes.length ? `<div class="why">건너뜀: ${esc(notes.join(', '))}</div>` : ''}<div class="why">전투 시작을 누르면 이 배치로 전투합니다.</div>`);
+    emit('status', msg); setTimeout(() => emit('status', msg), 1200); // 화면 구성이 끝나며 상태 줄을 비우므로 한 번 더 알린다
+    return true;
+  }
+
   // ---------------------------------------------------------------- 전투 진행
   function logLine(kind, html) { const d = document.createElement('div'); d.innerHTML = html; const text = d.textContent; S.log.unshift({ kind, html, text, t: Date.now() }); if (S.log.length > 500) S.log.length = 500; emit('log', { kind, html, text }); }
   function startBattle() {
     if (!Object.keys(setup.ally).length) { emit('status', '아군을 1명 이상 배치하세요.'); return false; }
-    if (!Object.keys(setup.enemy).length) { emit('status', '몬스터를 1마리 이상 배치하세요.'); return false; }
+    if (!setup.stageKey && !Object.keys(setup.enemy).length) { emit('status', '몬스터를 1마리 이상 배치하거나 스테이지를 고르세요.'); return false; }
     resetBattle(true);
     const seed = +setup.seed || 1;
-    const b = L.battle.create({ stageKey: null, mode: 'stage', squad: squadSpecs(), seed, logEnabled: true, customWaves: [enemyWave()], options: { maxActions: +setup.maxActions || 2000 } });
+    const b = L.battle.create(battleSetup(seed, +setup.maxActions || 2000));
     b.rng = makeRng(seed);
     b.hooks = { beforeAction, skillApReturn: () => sysOn('skillApReturn'), cooldownTurns, actAfterMove: () => sysOn('actAfterMove'), moveApCost: () => sysOn('moveApCost'), waitHeal: () => sysOn('waitHeal'),
       realTimeBuffs: () => (sysOn('realTimeBuffs') ? REAL_TIME_BUFFS : null) };
     L.battle.turnSpeedMul = sysOn('apSpeed2x') ? 2 : 1;
     S.battle = b; S.lastLog = 0; S.forcePause = true; S.log = []; S.result = null;
     S.history = []; S.rewindLeft = REWIND_MAX; // 턴 되돌리기 기록(V1.34)
-    if (b.result === 'error') { logLine('issue', '<b>전투를 시작하지 못했습니다. 배치를 확인하고 다시 시작해 주세요.</b>'); emit('battle'); return false; }
-    logLine('stage', `<b>전투 시작</b><div class="why">아군: ${esc(squadSpecs().map((s) => `${pcName(s.key)} 레벨 ${s.level}`).join(', '))}\n적: ${esc(enemyWave().map((m) => `${mobName(m.key)} 레벨 ${m.level}`).join(', '))}\n시험 시스템: ${SYSTEMS.filter((s) => s.on && !s.builtin).map((s) => s.name + (s.opts || []).filter((o) => o.on).map((o) => `(${o.name})`).join('')).join(', ') || '없음'}</div>`);
+    if (b.result === 'error') { logLine('issue', `<b>전투를 시작하지 못했습니다. 배치를 확인하고 다시 시작해 주세요.</b><div class="why">${esc(b.resultReason || '')}</div>`); emit('battle'); return false; }
+    logLine('stage', `<b>전투 시작</b><div class="why">아군: ${esc(squadSpecs().map((s) => `${pcName(s.key)} 레벨 ${s.level}`).join(', '))}\n적: ${esc(enemySummary())}\n시험 시스템: ${SYSTEMS.filter((s) => s.on && !s.builtin).map((s) => s.name + (s.opts || []).filter((o) => o.on).map((o) => `(${o.name})`).join('')).join(', ') || '없음'}</div>`);
+    if (setup.focusSkill) logLine('sys', `<b>확인 대상 스킬: ${esc(skillName(setup.focusSkill))}</b> <span class="note">(${esc(setup.focusSkill)}) — 스킬 패널에서 하늘색 테로 강조됩니다</span>`);
     emit('battle');
     advance();
     if (S.battle && !S.battle.result) startPlay(); // 인게임처럼 전투는 바로 진행되고, 아군 턴(수동)에서만 멈춘다
@@ -189,7 +285,11 @@
     const b = S.battle; if (!b || b.result) return null;
     const rec = L.battle.step(b);
     const logs = b.log.slice(S.lastLog); S.lastLog = b.log.length;
-    for (const e of logs) if (e.t === 'wave') logLine('stage', `웨이브 ${e.wave} 시작 · 몬스터 ${e.monsters.length}마리`);
+    for (const e of logs) if (e.t === 'wave') {
+      logLine('stage', `웨이브 ${e.wave}/${b.waves.length} 시작 · 몬스터 ${e.monsters.length}마리${e.wave > 1 ? ' (이전 웨이브 적 교체)' : ''}`);
+      // 웨이브가 바뀌면 엔진이 이전 웨이브 몬스터를 b.units 에서 빼므로, 그 SD 리그를 여기서 돌려준다(화면은 b.units 만 그린다)
+      if (e.wave > 1 && window.SDL) for (const u of b.allUnits) if (isMob(u) && !b.units.includes(u)) SDL.release(u);
+    }
     if (rec.type === 'input') {
       // 인게임 순서: 라운드 시작 대기(1초) → AP 연출(진입 → 경주 → 유지 → 줄 세우기 → 1등 칸) → 행동
       const pres = apPresentation(b, rec.turn);
@@ -725,7 +825,7 @@
   // ---------------------------------------------------------------- 동일성 검증(개발용): 콘솔 SANDBOX.verifySame(시드)
   function verifySame(seed) {
     seed = seed || +setup.seed || 1;
-    const mk = () => L.battle.create({ stageKey: null, mode: 'stage', squad: squadSpecs(), seed, logEnabled: true, customWaves: [enemyWave()], options: { maxActions: 600 } });
+    const mk = () => L.battle.create(battleSetup(seed, 600));
     const sig = (b) => b.log.filter((e) => ['action', 'hit', 'miss', 'kill', 'heal', 'wave', 'end'].includes(e.t)).map((e) => JSON.stringify(e).replace(/"aid":\d+/g, '"aid":0'));
     const A = mk(); while (!A.result) L.battle.step(A);
     const B = mk(); B.rng = makeRng(seed); B.hooks = { beforeAction: () => true };
@@ -745,7 +845,7 @@
     try { ICONS = await (await fetch('data/icons.json', { cache: 'no-store' })).json(); } catch (e) { /* 아이콘 없이 진행 */ }
     try { SPRITES = await (await fetch('ui/sprites.json', { cache: 'no-store' })).json(); } catch (e) { /* 스프라이트 정보 없이 진행 */ }
     buildIndexes();
-    if (!restoreSetup()) defaultSetup();
+    if (!applySetupFromUrl() && !restoreSetup()) defaultSetup(); // 주소 인자(setup=)가 있으면 그것을 쓰고 저장한다
     emit('loaded');
   }
 
@@ -757,6 +857,7 @@
     toggleSystem(id, on) { SYS[id].on = on; onSystemsChanged(id); }, toggleOpt(id, oid, on) { SYS[id].opts.find((x) => x.id === oid).on = on; onSystemsChanged(id); },
     get PCS() { return PCS; }, get PCMAP() { return PCMAP; }, get MOBS() { return MOBS; }, get MOBMAP() { return MOBMAP; }, get ICONS() { return ICONS; }, get SPRITES() { return SPRITES; },
     setup, S, on, emit, load, get inspected() { return inspected; }, inspect, saveSetup, defaultSetup, newAllySpec, squadSpecs, enemyWave,
+    STAGE_MODES, stageRow, stageKeys, stageName, stageWaveCount, setStage, clearStage, enemySummary, applySetupJson, decodeSetupParam,
     startBattle, resetBattle, stepOnce, startPlay, stopPlay, go, rewindTo, REWIND_MAX,
     manualChooseSkill, manualChooseMove, manualChooseWait, manualPick, manualCancelTarget, manualHover, manualClickUnit, manualClickCell, manualExecute, manualCandidates, playConfirmed, setAuto, isAuto: () => !sysOn('manual'),
     estimate, estimateSel, computeIntent, intentMarkers, describeSel, describeAction, effectsOf,

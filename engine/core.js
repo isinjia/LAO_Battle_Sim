@@ -69,7 +69,7 @@
   LOSim.load = async function (base = 'data/') {
     const files = ['stages', 'units', 'skills', 'buffs', 'loc', 'lua'];
     const out = {};
-    await Promise.all(files.map(async (f) => { out[f] = await (await fetch(base + f + '.json')).json(); }));
+    await Promise.all(files.map(async (f) => { out[f] = await (await fetch(base + f + '.json', { cache: 'no-store' })).json(); })); // 자료가 다시 추출되면 바로 반영되도록 캐시를 쓰지 않는다
     LOSim.data = out;
     return out;
   };
