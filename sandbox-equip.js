@@ -110,7 +110,7 @@
     hit(0, 0, DW, DH, () => { E.sortOpen = false; });
     // 목록 뒤판
     sp('box_G_11', 225, 117, 1422, 940);
-    drawList(); drawToolbar(); drawTabs(); drawBack(); // V1.54: 오른쪽 위 개수 칸(지금 목록의 장비 수)은 뺐다
+    drawList(); drawToolbar(); drawTabs(); if (E.onBack) drawBack(); // V1.57: 대문으로 가는 뒤로 단추는 돌아갈 곳이 있을 때만. V1.54: 오른쪽 위 개수 칸(지금 목록의 장비 수)은 뺐다
     if (E.filterOn) drawFilter();
     if (E.tip) drawTip();
     if (E.toast) drawToast();
@@ -356,7 +356,7 @@
   };
 
   E.enter = async function (host, onBack) {
-    E.onBack = () => { commitInput(); onBack && onBack(); };
+    E.onBack = onBack ? () => { commitInput(); onBack(); } : null;
     if (!E.el) {
       E.el = document.createElement('div'); E.el.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#05080c';
       E.cv = document.createElement('canvas'); E.cv.width = DW; E.cv.height = DH; E.cv.style.cssText = 'max-width:100%;max-height:100%;aspect-ratio:16/9;width:100%;object-fit:contain';

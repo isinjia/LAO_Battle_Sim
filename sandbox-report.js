@@ -181,7 +181,8 @@
     if (R.stats) popup(); // 상세 창은 늘 떠 있고 닫히지 않는다(닫기 버튼 없음, ESC 도 무시)
     testBar(); // 상세 창의 어두운 바닥 판보다 위에 그려야 대문 버튼이 눌린다
   }
-  function testBar() { // 위쪽 줄은 대문 버튼만 둔다(V1.54)
+  function testBar() { // 위쪽 줄은 대문 버튼만 둔다(V1.54). V1.57: 돌아갈 곳이 없으면 그리지 않는다
+    if (!R.onBack) return;
     box(20, 20, 150, 52, 'rgba(255,255,255,0.08)'); text('◀ 대문', 95, 46, { size: 22, align: 'center', color: '#e6edf5' }); hit(20, 20, 150, 52, () => R.onBack && R.onBack());
   }
 

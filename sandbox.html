@@ -178,7 +178,6 @@ td.n, th.n { text-align: right; }
 <div id="extraMode" hidden></div>
 <div id="app">
 <div id="menubar">
-  <button id="btnLobby" class="topbtn" title="대문(모드 선택)으로 돌아가기">◀ 대문</button>
   <span class="brand">업데이트 미리보기</span>
   <div class="menu" id="menuWin"><button>창 ▾</button><div class="dropdown" id="winMenu"></div></div>
   <div class="menu" id="menuLayout"><button>레이아웃 ▾</button><div class="dropdown"><button class="menu-item" id="layoutReset">기본 배치로 되돌리기</button><button class="menu-item" id="layoutScene">씬 창을 화면에 맞추기</button></div></div>
@@ -215,18 +214,17 @@ td.n, th.n { text-align: right; }
   const go = (mode) => {
     const url = (mode ? ROOT + mode + '/' : LOBBY_URL) + location.search;
     if (routing) { if (location.hash) history.replaceState(null, '', url); return; }
-    if (location.pathname + location.search !== url || location.hash) history.pushState(null, '', url);
+    if (location.pathname + location.search !== url || location.hash) history.replaceState(null, '', url); // V1.57: 주소만 바꾸고 기록은 쌓지 않는다(브라우저 뒤로 단추로 대문에 오지 않게)
   };
   const showLobby = () => { if (window.SQUAD && SQUAD.alone) SQUAD.dock(); codeHost.hidden = true; extraHost.hidden = true; extraHost.innerHTML = ''; lobby.hidden = false; go(null); };
   const enterBattle = (nav) => { if (window.SQUAD && SQUAD.alone) SQUAD.dock(); codeHost.hidden = true; extraHost.hidden = true; extraHost.innerHTML = ''; lobby.hidden = true; go('battle'); };
   // 장비 도감·배틀 리포트(V1.54): 전체 화면 칸 하나에 그 목업을 띄운다. 뒤로 가기는 대문으로
-  const enterExtra = (mod, hash, nav) => { if (window.SQUAD && SQUAD.alone) SQUAD.dock(); codeHost.hidden = true; lobby.hidden = true; extraHost.innerHTML = ''; extraHost.hidden = false; mod.enter(extraHost, () => showLobby()); go(hash.slice(1)); };
+  const enterExtra = (mod, hash, nav) => { if (window.SQUAD && SQUAD.alone) SQUAD.dock(); codeHost.hidden = true; lobby.hidden = true; extraHost.innerHTML = ''; extraHost.hidden = false; mod.enter(extraHost, null); go(hash.slice(1)); }; // V1.57: 대문으로 돌아가는 단추 없음
   const enterEquip = (nav) => window.EQUIP && enterExtra(EQUIP, '#equip', nav === true), enterReport = (nav) => window.REPORT && enterExtra(REPORT, '#report', nav === true);
-  const enterCode = (nav) => { if (WM.wins.squad && !WM.wins.squad.hidden) WM.hide(WM.wins.squad); extraHost.hidden = true; extraHost.innerHTML = ''; lobby.hidden = true; codeHost.hidden = false; SQUAD.standalone(codeHost, () => showLobby()); go('code'); };
+  const enterCode = (nav) => { if (WM.wins.squad && !WM.wins.squad.hidden) WM.hide(WM.wins.squad); extraHost.hidden = true; extraHost.innerHTML = ''; lobby.hidden = true; codeHost.hidden = false; SQUAD.standalone(codeHost, null); go('code'); };
   $('modeBattle').addEventListener('click', () => enterBattle());
   $('modeCode').addEventListener('click', () => enterCode());
   $('modeEquip').addEventListener('click', () => enterEquip()); $('modeReport').addEventListener('click', () => enterReport());
-  $('btnLobby').addEventListener('click', () => showLobby());
   // ESC(V1.54): 맨 위 창·팝업을 하나씩 닫는다. 입력 칸에 커서가 있어도 동작.
   //  대문: 무반응. 배틀 리포트: 전투 결과 상세 창은 닫지 않고 바로 대문으로.
   //  장비 도감·코드 테스트: 떠 있는 것을 닫고, 더 닫을 게 없으면 대문으로.
@@ -236,15 +234,14 @@ td.n, th.n { text-align: right; }
   function onEscape() {
     if (!lobby.hidden) return;
     if (!extraHost.hidden) {
-      if (window.REPORT && REPORT.el && extraHost.contains(REPORT.el)) { showLobby(); return; }
-      if (window.EQUIP && EQUIP.el && extraHost.contains(EQUIP.el)) { if (!EQUIP.escape()) showLobby(); }
+      if (window.EQUIP && EQUIP.el && extraHost.contains(EQUIP.el)) EQUIP.escape(); // V1.57: 닫을 것이 없으면 아무것도 하지 않는다(대문으로 가지 않음)
       return;
     }
-    if (!codeHost.hidden) { if (!SQUAD.escape()) showLobby(); return; }
+    if (!codeHost.hidden) { SQUAD.escape(); return; }
     if (C.S.rw) { C.rwClose(); return; }
     if (window.DETAIL && DETAIL.unit) { DETAIL.close(); return; }
     const top = POPUP_WINS.map((id) => WM.wins[id]).filter((w) => w && !w.hidden).sort((a, b) => (+b.el.style.zIndex || 0) - (+a.el.style.zIndex || 0))[0];
-    if (!top) { showLobby(); return; }
+    if (!top) return;
     if (top === WM.wins.squad && !top.min && SQUAD.escape()) return;
     WM.hide(top);
   }

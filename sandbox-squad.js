@@ -384,9 +384,11 @@
   }
   // ---- 왼쪽 위: 뒤로 · 스쿼드 이름 · 인원 · 자원 (유니티 배치값)
   function drawTopLeft(ctx) {
+    if (!(SQ.alone && !SQ.onBack)) { // V1.57: 코드 테스트 페이지는 돌아갈 곳이 없어 뒤로 단추를 숨긴다
     sprite(ctx, 'back_Btn', 19, 19, 102, 102, { slice: false }) || rect(ctx, 19, 19, 102, 102, 'rgba(0,0,0,.5)');
     sprite(ctx, 'back_arrow', 44, 34, 25, 38, { slice: false });
     hit(19, 19, 102, 102, () => { if (SQ.alone) { if (SQ.onBack) SQ.onBack(); } else WM.hide(WM.wins.squad); }); // 코드 테스트 모드면 대문으로
+    }
     ctx.save(); ctx.fillStyle = 'rgba(8,12,18,.75)'; ctx.beginPath(); ctx.moveTo(150, 22); ctx.lineTo(312, 22); ctx.lineTo(312, 86); ctx.lineTo(118, 86); ctx.closePath(); ctx.fill(); ctx.restore();
     text(ctx, '편성', 232, 54, { size: 34, align: 'center', color: '#c9d3df' });
     // 스쿼드 이름 + 이름 바꾸기 아이콘, 좌우 화살표로 스쿼드 바꾸기
