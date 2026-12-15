@@ -13,7 +13,7 @@
   }
   const pakUrl = (u) => { const q = u.indexOf('?'); return q < 0 ? u + '.pak' : u.slice(0, q) + '.pak' + u.slice(q); };
   const mimeOf = (u) => /\.jpe?g(\?|$)/i.test(u) ? 'image/jpeg' : /\.png(\?|$)/i.test(u) ? 'image/png' : 'image/webp';
-  const packedPath = (u) => typeof u === 'string' && /^(sd\/(chars|mobs)|ui)\//.test(u) && /\.(webp|jpe?g|png)(\?|$)/i.test(u);
+  const packedPath = (u) => typeof u === 'string' && /^(sd\/(chars|mobs)|ui)\//.test(u) && !/^ui\/lobby\//.test(u) && /\.(webp|jpe?g|png)(\?|$)/i.test(u);
   // 이미지 주소 -> 그릴 수 있는 주소(배포판이면 .pak 을 받아 되돌린 blob: 주소, 아니면 그대로)
   async function src(u) {
     if (!on || !packedPath(u)) return u;

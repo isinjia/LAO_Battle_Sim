@@ -21,8 +21,12 @@ async function loadTool(name, version, entry) {
 }
 
 // 담을 파일·폴더
-const FILES = ['index.html', 'sandbox.html', 'sd/sd.js', 'sd/charmap.js', 'ui/sprites.json', 'ui/layout_1920.json', 'ui/layout_2340.json', 'ui/layout_2400.json', 'ui/detail.json'];
-const DIRS = ['engine', 'data', 'sd/chars', 'sd/mobs', 'ui/sprites', 'ui/skill', 'ui/tbar', 'ui/inven', 'ui/bg'];
+// ui/ 는 통째로 담는다(대문 그림·장비 아이콘·화면 배치 json 등, 새 화면이 늘어도 빠지지 않게). ui/face 는 쓰지 않아 뺀다
+const FILES = ['index.html', 'sandbox.html', 'sd/sd.js', 'sd/charmap.js'];
+const DIRS = ['engine', 'data', 'sd/chars', 'sd/mobs', 'ui'];
+const SKIP = (rel) => /^ui\/face(\/|$)/.test(rel);
+// 페이지(HTML·CSS)가 직접 거는 그림은 브라우저가 되돌릴 수 없어 마스킹하지 않는다
+const NO_PACK = (rel) => /^ui\/lobby\//.test(rel);
 const CODE = (rel) => /^(sandbox-[\w-]+\.js|engine\/[\w-]+\.js|sd\/sd\.js)$/.test(rel); // 압축·난독화 대상
 const TERSER = {
   ecma: 2020,
@@ -39,6 +43,7 @@ const OBF = {
 };
 
 function copyTree(rel) {
+  if (SKIP(rel)) return;
   const src = path.join(ROOT, rel), dst = path.join(OUT, rel);
   if (fs.statSync(src).isDirectory()) {
     fs.mkdirSync(dst, { recursive: true });
@@ -63,6 +68,7 @@ function packImages() {
   let files = 0;
   for (const rel of ['sd/chars', 'sd/mobs', 'ui']) walk(path.join(OUT, rel), (p, f) => {
     if (!/\.(webp|jpe?g|png)$/i.test(f)) return;
+    if (NO_PACK(path.relative(OUT, p).split(path.sep).join('/'))) return;
     fs.writeFileSync(p + '.pak', mask(fs.readFileSync(p)));
     fs.rmSync(p); files++;
   });

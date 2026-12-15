@@ -21,7 +21,7 @@
   const X = () => window.SQUAD._, MK = () => window.SQUAD.mock;
 
   // ---------------------------------------------------------------- 그리기 도구
-  const img = (p) => { let i = E.imgs[p]; if (!i) { i = E.imgs[p] = new Image(); i.onload = () => draw(); i.onerror = () => { i.bad = true; }; i.src = p; } return i.complete && i.naturalWidth && !i.bad ? i : null; };
+  const img = (p) => { let i = E.imgs[p]; if (!i) { i = E.imgs[p] = new Image(); i.onload = () => draw(); i.onerror = () => { i.bad = true; }; if (window.PACKED) PACKED.setSrc(i, p); else i.src = p; } return i.complete && i.naturalWidth && !i.bad ? i : null; };
   function sp(name, x, y, w, h, o) { return X().sprite(E.ctx, name, x, y, w, h, o || {}); } // 왼쪽 위 기준, 늘림형(9칸)
   function spc(name, cx, cy, w, h, o) { return sp(name, cx - w / 2, cy - h / 2, w, h, o); }
   function box(x, y, w, h, color) { E.ctx.fillStyle = color; E.ctx.fillRect(x, y, w, h); }

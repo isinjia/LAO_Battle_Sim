@@ -139,7 +139,7 @@
   }
 
   // ---------------------------------------------------------------- 그리기 도구(화면 픽셀, 왼쪽 위 원점)
-  const img = (p) => { let i = R.imgs[p]; if (!i) { i = R.imgs[p] = new Image(); i.onload = () => draw(); i.onerror = () => { i.bad = true; }; i.src = p; } return i.complete && i.naturalWidth && !i.bad ? i : null; };
+  const img = (p) => { let i = R.imgs[p]; if (!i) { i = R.imgs[p] = new Image(); i.onload = () => draw(); i.onerror = () => { i.bad = true; }; if (window.PACKED) PACKED.setSrc(i, p); else i.src = p; } return i.complete && i.naturalWidth && !i.bad ? i : null; };
   function box(x, y, w, h, color) { R.ctx.fillStyle = color; R.ctx.fillRect(x, y, w, h); }
   function text(s, x, y, o) {
     o = o || {}; const c = R.ctx; let size = o.size || 24; c.font = FONT(size, o.weight);

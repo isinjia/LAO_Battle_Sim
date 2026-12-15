@@ -239,6 +239,12 @@ def main():
         res['has'][e['Key']] = has_source(e)
         pc = e.get('PCLimit'); res['meta'][e['Key']] = [int(e.get('ItemType') or 0), int(e.get('ItemGrade') or 0), pc if pc and str(pc) != '0' else '', pcs.get(pc, {}).get('PCInvenIconID') or '']  # 전용 전투원 얼굴 그림 이름
         res['sources'][e['Key']] = source_text(e)
+    # 공개용 체험판은 ui/equip_pick.json 에 고른 장비만 담는다(유형·등급별 몇 개씩, 전용 장비 몇 개)
+    pick_file = os.path.join(HERE, 'ui', 'equip_pick.json')
+    if os.path.exists(pick_file):
+        pick = set(json.load(io.open(pick_file, encoding='utf-8')))
+        for k in ('sources', 'has', 'meta'):
+            if isinstance(res.get(k), dict): res[k] = {x: v for x, v in res[k].items() if x in pick}
     json.dump(res, io.open(os.path.join(HERE, 'ui', 'equip_book.json'), 'w', encoding='utf-8'), ensure_ascii=False)
     print('장비', len(res['has']), '얻을 곳 있음', sum(res['has'].values()))
 

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>전투 시스템 실험 시뮬레이터</title>
+<title>라스트오리진 업데이트 미리보기</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&display=swap">
 <style>
 :root { --bg: #2b2b2b; --panel: #383838; --panel-2: #2f2f2f; --title: #3c3c3c; --title-on: #4a4a4a; --ink: #e6e6e6; --ink-2: #c3c3c3; --ink-3: #8f8f8f; --rule: #1f1f1f; --accent: #5a8dd6; --pv: #60a5fa; --it: #f87171; --win: #4ade80; --lose: #f87171; --warn: #facc15; --f: "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif; }
@@ -164,7 +164,7 @@ td.n, th.n { text-align: right; }
 </head>
 <body>
 <div id="lobby">
-  <div class="lb-head"><img class="lb-logo" src="ui/lobby/logo.png" alt="라스트오리진"><div class="lb-sub">전투 시스템 실험 시뮬레이터</div></div>
+  <div class="lb-head"><img class="lb-logo" src="ui/lobby/logo.png" alt="라스트오리진"><div class="lb-sub">업데이트 미리보기</div></div>
   <div class="lb-cards">
     <button class="lb-card" id="modeBattle" disabled title="전투 시뮬레이션"><span class="in"><img src="ui/lobby/card_battle.jpg" alt=""><span class="shade"></span><span class="no">01</span><span class="ttl"><i>BATTLE SIMULATION</i><b>전투 시뮬레이션</b></span><span class="go"></span></span></button>
     <button class="lb-card" id="modeCode" disabled title="코드 테스트"><span class="in"><img src="ui/lobby/card_code.jpg" alt=""><span class="shade"></span><span class="no">02</span><span class="ttl"><i>CODE TEST</i><b>코드 테스트</b></span><span class="go"></span></span></button>
@@ -178,7 +178,7 @@ td.n, th.n { text-align: right; }
 <div id="app">
 <div id="menubar">
   <button id="btnLobby" class="topbtn" title="대문(모드 선택)으로 돌아가기">◀ 대문</button>
-  <span class="brand">전투 시스템 실험 시뮬레이터</span>
+  <span class="brand">업데이트 미리보기</span>
   <div class="menu" id="menuWin"><button>창 ▾</button><div class="dropdown" id="winMenu"></div></div>
   <div class="menu" id="menuLayout"><button>레이아웃 ▾</button><div class="dropdown"><button class="menu-item" id="layoutReset">기본 배치로 되돌리기</button><button class="menu-item" id="layoutScene">씬 창을 화면에 맞추기</button></div></div>
   <div class="menu" id="menuHelp"><button>도움말 ▾</button><div class="dropdown" id="helpMenu"></div></div>
@@ -216,15 +216,15 @@ td.n, th.n { text-align: right; }
   $('modeEquip').addEventListener('click', () => enterEquip()); $('modeReport').addEventListener('click', () => enterReport());
   $('btnLobby').addEventListener('click', () => showLobby());
   // ESC(V1.54): 맨 위 창·팝업을 하나씩 닫는다. 입력 칸에 커서가 있어도 동작.
-  //  대문: 무반응. 배틀 리포트: 무시(전투 결과 상세 창은 닫히지 않고, 대문으로는 뒤로 버튼으로만).
+  //  대문: 무반응. 배틀 리포트: 전투 결과 상세 창은 닫지 않고 바로 대문으로.
   //  장비 도감·코드 테스트: 떠 있는 것을 닫고, 더 닫을 게 없으면 대문으로.
   //  전투 시뮬레이션: 되돌리기 선택 바(취소와 같음) → 캐릭터 상세 정보창 → 맨 위의 떠 있는 창(스쿼드 편성 · 도움말 · 패치노트, 편성 창은 안쪽 팝업부터).
-  //  전투 화면·실험 시스템·행동 기록 같은 작업 창은 ESC 로 닫지 않는다.
+  //  전투 화면·실험 시스템·행동 기록 같은 작업 창은 ESC 로 닫지 않는다. 닫을 것이 더 없으면 대문으로.
   const POPUP_WINS = ['squad', 'help', 'notes'];
   function onEscape() {
     if (!lobby.hidden) return;
     if (!extraHost.hidden) {
-      if (window.REPORT && REPORT.el && extraHost.contains(REPORT.el)) return;
+      if (window.REPORT && REPORT.el && extraHost.contains(REPORT.el)) { showLobby(); return; }
       if (window.EQUIP && EQUIP.el && extraHost.contains(EQUIP.el)) { if (!EQUIP.escape()) showLobby(); }
       return;
     }
@@ -232,7 +232,7 @@ td.n, th.n { text-align: right; }
     if (C.S.rw) { C.rwClose(); return; }
     if (window.DETAIL && DETAIL.unit) { DETAIL.close(); return; }
     const top = POPUP_WINS.map((id) => WM.wins[id]).filter((w) => w && !w.hidden).sort((a, b) => (+b.el.style.zIndex || 0) - (+a.el.style.zIndex || 0))[0];
-    if (!top) return;
+    if (!top) { showLobby(); return; }
     if (top === WM.wins.squad && !top.min && SQUAD.escape()) return;
     WM.hide(top);
   }
