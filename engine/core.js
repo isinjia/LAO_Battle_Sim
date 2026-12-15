@@ -42,7 +42,8 @@
   LOSim.data = null; // {stages, units, skills, buffs, loc, lua} loaded by LOSim.load()
   LOSim.T = function (table, key) {
     const D = LOSim.data;
-    for (const g of ['stages', 'units', 'skills', 'buffs']) {
+    for (const g of ['stages', 'units', 'skills', 'buffs', 'extra']) {
+      if (!D[g]) continue; // extra(총력전 형태 전환 등)는 없을 수 있음
       const t = D[g][table];
       if (t) return key === undefined ? t : t[key] || null;
     }
@@ -65,18 +66,25 @@
     return (Array.isArray(v) ? v : [v]).filter((x) => x !== '' && x !== '0' && x !== null);
   };
   LOSim.name = (locKey, fallback) => (LOSim.data && LOSim.data.loc[locKey]) || fallback || locKey;
+  LOSim.desc = (k) => (LOSim.data && LOSim.data.extra && LOSim.data.extra.desc && LOSim.data.extra.desc[k]) || ''; // 적 스킬 설명·미션 문구 등
 
   LOSim.load = async function (base = 'data/') {
     const files = ['stages', 'units', 'skills', 'buffs', 'loc', 'lua'];
     const out = {};
     await Promise.all(files.map(async (f) => { out[f] = await (await fetch(base + f + '.json', { cache: 'no-store' })).json(); })); // 자료가 다시 추출되면 바로 반영되도록 캐시를 쓰지 않는다
+    try { out.extra = await (await fetch(base + 'extra.json', { cache: 'no-store' })).json(); } catch (e) { out.extra = null; }
     LOSim.data = out;
     return out;
   };
 
   // ---------- constants (GlobalDefines.cs Const) ----------
   LOSim.C = {
-    ACTIVE_ROUND: 100, // renewal AP threshold (GlobalDefines.cs:479)
+    // 라운드제(구버전, BEFORE_BATTLE_RENEWAL 정의 빌드). GlobalDefines.cs:487-490
+    ACTIVE_ROUND: 10,  // 행동 기준 AP
+    AP_MAX: 20,        // 라운드 시작 시 AP 상한(라운드 진행 중에는 상한 없음)
+    TURN_POINT_MOVE: 2, TURN_POINT_WAIT: 1,
+    ROUND_ATTACK_COUNT_MAX: 2,
+    RENEWAL: false,    // true 면 개편판 전용 분기(지금 엔진에서는 쓰지 않음)
     GRID: 9,           // 3x3 grid per side, index 0..8
     SKILLKEY_WAIT: 'Wait', SKILLKEY_MOVE: 'Move', // overwrite in battle.js if Const differs
   };

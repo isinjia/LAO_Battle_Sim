@@ -197,7 +197,18 @@
     const fav = favorBonusKey(spec);
     if (fav) addCoreBonus(attr, fav, pc, null);
 
-    // :337 enchant points are no longer summed (commented out in client)
+    // :337 강화 능력치 합산 (라운드제/구버전 클라이언트는 합산한다. 개편판에서만 주석 처리됐다.)
+    //   spec.points = { atk, def, hp, acc, eva, crit } 강화 점수(레벨×3 이내). 1점당 값은 Table_PCEnchant_StatUpValue:
+    //   공격력 1.5, 방어력 1.25, HP 8 (ABS), 적중 1.5%, 회피 0.4%, 치명타 0.4% (RATE).
+    const pts = spec.points;
+    if (pts) {
+      attr[ABS][A.ATK] += (+pts.atk || 0) * 1.5;
+      attr[ABS][A.DEF] += (+pts.def || 0) * 1.25;
+      attr[ABS][A.HP] += (+pts.hp || 0) * 8;
+      attr[RATE][A.APPLY] += (+pts.acc || 0) * 0.015;
+      attr[RATE][A.EVADE] += (+pts.eva || 0) * 0.004;
+      attr[RATE][A.CRI] += (+pts.crit || 0) * 0.004;
+    }
     applyRate(attr); // :344
     return attr;
   }
@@ -261,7 +272,8 @@
   // ---------------------------------------------------------------- buff -> attr
   // Creature.cs:5549 DoBuffEffectTypeAttr: which BUFFEFFECT_TYPE writes which attr/value row.
   // Exposed so buffs.js can build statMods() with the same mapping.
-  // NOTE: STAT_SPEED_VALUE / STAT_SPEED_RATIO are commented out in the client (:5658) -> they do NOT change TURNSPEED.
+  // 라운드제(구버전, BEFORE_BATTLE_RENEWAL) 클라이언트: STAT_SPEED_VALUE / STAT_SPEED_RATIO 가 살아 있다 (Creature.cs:5517-5530).
+  //   (개편판에서는 주석 처리돼 속도를 바꾸지 않았다.)
   // NOTE: BUFFER_ATK_ATKUP: value = AttrValue * caster.baseAttr[ABS][ATK] (clamped >= 0), ATK/ABS (:5729).
   // NOTE: STAT_RES*_RATIO: buffs.js must flip negative values to positive when the unit has RES*_DEBUFF_REVERSE (:5677).
   const BE = E.BUFFEFFECT_TYPE;
@@ -278,6 +290,7 @@
   mapBE('STAT_RESICE_VALUE', A.ICE_RESIST, ABS); mapBE('STAT_RESICE_RATIO', A.ICE_RESIST, RATE);
   mapBE('STAT_RESLIGHTNING_VALUE', A.LIGHTNING_RESIST, ABS); mapBE('STAT_RESLIGHTNING_RATIO', A.LIGHTNING_RESIST, RATE);
   mapBE('BUFFER_ATK_ATKUP', A.ATK, ABS);
+  mapBE('STAT_SPEED_VALUE', A.TURNSPEED, ABS); mapBE('STAT_SPEED_RATIO', A.TURNSPEED, RATE); // 라운드제: 속도 버프 적용
   function buffEffectToAttr(buffEffectType) { return BUFF_ATTR_MAP[buffEffectType] || null; }
 
   // BattleManager.cs:6160 ApplyBuffEffectAttrAll + Creature.cs:5459 ApplyActorAttrEffect
@@ -550,6 +563,19 @@
     return finishBuild(unit);
   }
 
+  // 총력전 보스 형태 전환: InfiniteBoss.SetInfiniteBossData(index) — 표·스킬·능력치를 새 형태로 바꾸고 체력(서버 MaxHP/HP)은 그대로.
+  function setIWForm(unit, key) {
+    const table = T('Table_MonsterIW', key); if (!table) return false;
+    unit.key = key; unit.table = table; unit.ability = T('Table_MonsterAbility', key) || unit.ability;
+    unit.aiKey = str(table, 'AIKeyString'); unit.grade = num(table, 'StartGrade');
+    unit.skills = [];
+    for (const g of groupSkillsForMob(str(table, 'SkillGroupIndex'), num(table, 'StartGrade'))) pushUnique(unit.skills, makeSkill(g.key, 1));
+    for (const s of unit.skills) { s.cooldownLeft = 0; s._skipCdDec = false; }
+    unit.base = calcMobAttr(unit.ability, unit.level);
+    const hp = unit.hp, mx = unit.maxHp; recalc(unit, null); unit.hp = hp; unit.maxHp = mx;
+    return true;
+  }
+
   // Creature.cs:8857-8868 summon creation: level = SkillLevel.SummonLevel (passed in), grade = Table_Summon.StartGrade,
   // HP = MaxHP = (int)attr HP, skills = CheckActiveSkill(SkillGroupIndex, grade) with SkillDefaultLevel.
   function buildSummon(key, level, owner, gridPos) {
@@ -622,13 +648,13 @@
       const minValue = B.value(u, minType);
       if (resistValue < minValue) resistValue = minValue;
     }
-    if (resistValue < sysMin) resistValue = sysMin;          // :8021
-    else if (resistValue > sysMax) resistValue = sysMax;
+    // 라운드제(구버전) 클라이언트에는 시스템 상·하한(MIN/MAX_*_RESIST) 보정이 없다 (Creature.GetResist). 개편판에서만 적용됐다.
+    void sysMin; void sysMax;
     return resistValue;
   }
 
   LOSim.stats = {
-    buildPC, buildMonster, buildSummon, recalc,
+    buildPC, buildMonster, buildSummon, recalc, setIWForm,
     getTurnSpeed, getAtk, getBaseAtk, getDef, getHp, getMaxHp, getEvade, getCri, getApply, getSkillAttackRate, getResist,
     listEquipCandidates, defaultSpec,
     // extras for other modules / UI

@@ -26,7 +26,7 @@
   // NGUI 서식 → 그리기 함수가 아는 서식([RRGGBB] / [-])으로. [c] [/c] [sub] [/sub] 는 지우고 8자리 색은 6자리로.
   const ngui = (s) => String(s == null ? '' : s).replace(/\[\/?c\]|\[\/?sub\]|\[\/?b\]/g, '').replace(/\[([0-9a-fA-F]{6})[0-9a-fA-F]{2}\]/g, '[$1]');
   // StringHelper.Demical2Point: 소수 둘째 자리에서 버림, 뒤 0 없앰
-  const d2 = (v) => { const t = Math.trunc((Number(v) || 0) * 100) / 100; return String(+t.toFixed(2)); };
+  const d2 = (v) => { const t = Math.trunc(Math.round((Number(v) || 0) * 100000) / 1000) / 100; return String(+t.toFixed(2)); }; // 소수 둘째 자리 버림. 부동소수 오차(-0.29×100 = -28.9999…)는 먼저 걷어 낸다
 
   DETAIL.load = async function () {
     try { DETAIL.data = await (await fetch('ui/detail.json', { cache: 'no-store' })).json(); } catch (e) { DETAIL.data = { loc: {}, buffGroups: [], mobInfo: {}, buffDescFmt: {} }; }
@@ -42,15 +42,17 @@
     return true;
   };
   // 효과 목록 보기 방식(원작 옵션, 기본은 일반 방식). 창을 닫았다 열어도 유지한다.
-  //  실험 시스템 '체력 막대 밑 버프 표기2'와 서로 연동: 새 방식 ↔ 실험 켬, 일반 방식 ↔ 실험 끔. 시작할 때는 실험 설정을 따른다.
+  //  실험 시스템 '버프 보기2'(V1.52)와 서로 연동: 새 방식 ↔ 실험 켬, 일반 방식 ↔ 실험 끔. 시작할 때는 실험 설정을 따른다.
+  //  (V1.51까지는 '체력 막대 밑 버프 표기2'와 연동했다. 그 실험은 체력 막대 밑 아이콘만 맡는다.)
   try { DETAIL.newType = localStorage.getItem('sandbox.detailBuffNewType') === '1'; } catch (e) { DETAIL.newType = false; }
   DETAIL.setNewType = function (on) {
     if (DETAIL.newType !== on) { DETAIL.newType = on; DETAIL.scroll = 0; }
     try { localStorage.setItem('sandbox.detailBuffNewType', on ? '1' : '0'); } catch (e) { /* 저장 불가 */ }
-    if (C.sysOn('skillIcons') !== on) C.toggleSystem('skillIcons', on);
+    if (C.sysOn('buffView2') !== on) C.toggleSystem('buffView2', on);
   };
-  C.on('systems', () => { if (C.sysOn('skillIcons') !== DETAIL.newType) DETAIL.setNewType(C.sysOn('skillIcons')); });
+  C.on('systems', () => { if (C.sysOn('buffView2') !== DETAIL.newType) DETAIL.setNewType(C.sysOn('buffView2')); });
   DETAIL.close = function () { DETAIL.unit = null; };
+  DETAIL.skillText = (u, sk) => ngui(skillDesc(u, sk)); // 코드 테스트 편성 불러오기 창의 스킬 말풍선(V1.51)
 
   // ---------------------------------------------------------------- 값 만들기
   const ATK = E.ACTOR_ATTR_TYPE, ABS = E.VALUE_TYPE.ABS, RATE = E.VALUE_TYPE.RATE;
@@ -98,6 +100,7 @@
     let s = d2(Math.abs(v)); if (v > 0) s = fmt(loc('2000244', '+{0}'), s); else if (v < 0) s = fmt(loc('2000245', '-{0}'), s);
     return text ? fmt(text, s) : C.buffName(bf.key);
   }
+  DETAIL.buffDescText = buffDescText; // 스킬 효과 미리보기의 적용 효과 줄도 같은 문구로(V1.39)
   function buffTime(bf) {
     const row = bf.row || L.T('Table_BuffEffect', bf.key) || {};
     if (bf.leftSec !== undefined) return `${Math.max(0, bf.leftSec).toFixed(1)}초 남음`; // 실험 '버프 지속 시간화'
@@ -225,6 +228,9 @@
     ov['Scroll/BuffGroupInfoUINewType'] = { active: nt };
     ov['BuffStatus/ChangeBtn'] = { hit: { act: 'change' } };
     UI.draw(ctx, lay, { W, H, ox: 0, oy: 0, scale: 1, ov, hit: uiHit });
+    // 전환 버튼 밑 안내(V1.52 버프 보기2): 버튼 가운데 아래, 두 줄
+    const cb = lay.find((o) => o.path.endsWith('BuffStatus/ChangeBtn'));
+    if (cb) { const cx = (cb.rect[0] + cb.rect[2]) / 2, w = 240; UI.drawText(ctx, { fontSize: 20, pivot: 1, effect: 1 }, W / 2 + cx - w / 2, H / 2 - cb.rect[1] + 4, w, 50, '이 버튼으로 버프 설명을\n변경할 수 있습니다.'); }
 
     // 스킬 설명 (스크롤 영역 안, 위에서 아래로)
     if (DETAIL.tab === 'skill' && descLines.length) {
@@ -368,7 +374,7 @@
       case 'filter': if (DETAIL.newType) DETAIL.fNew = k.i; else DETAIL.filter = k.i; DETAIL.scroll = 0; break;
       case 'group': if (DETAIL.closed.has(k.name)) DETAIL.closed.delete(k.name); else DETAIL.closed.add(k.name); break;
       case 'change': // OnBtnBuffGroupInfoUIType: 일반 ↔ 새 방식, 설정으로 저장(GameOption.BattleBuffGroupInfoUITypeNormal)
-        DETAIL.setNewType(!DETAIL.newType); // 실험 '체력 막대 밑 버프 표기2'도 같이 켜고 끈다
+        DETAIL.setNewType(!DETAIL.newType); // 실험 '버프 보기2'도 같이 켜고 끈다
         break;
       default: break;
     }

@@ -7,6 +7,7 @@
 (function () {
   const C = window.CORE, L = C.L, TT = C.TT, num = C.num, str = C.str;
   let W = 1920, H = 1080;
+  const AP_FULL = () => L.C.AP_MAX || 20, AP_ACT = () => L.C.ACTIVE_ROUND || 10; // 라운드제 AP: 라운드 시작 상한 20, 행동 기준 10
   const SCENE = { canvas: null, ctx: null, zoom: 1, host: null, mouse: { x: -1, y: -1 }, hits: [], pops: [], last: 0, t: 0, status: '', statusUntil: 0, imgs: {}, tints: {}, running: false, hoverUnit: null };
 
   // ---------------------------------------------------------------- 그림 자료
@@ -125,13 +126,15 @@
   function onClickInner(h) {
     if (window.DETAIL && DETAIL.unit) { DETAIL.click(h); return; } // 상세 정보창이 떠 있으면 그 창만 누를 수 있다
     const S = C.S, m = S.manual;
-    if (SCENE.rewindOpen) { // 턴 되돌리기 팝업이 떠 있으면 그 팝업만 누를 수 있다
-      if (h && h.kind === 'rewindPick') { SCENE.rewindOpen = false; C.rewindTo(h.data); }
-      else if (!h || h.kind !== 'rewindPanel') SCENE.rewindOpen = false;
-      return;
+    // V1.47: 라운드 되돌리기(유니티 방식). 선택 바가 떠 있으면 바 버튼·되돌리기 버튼·행동 개시·자동 전투만 누를 수 있다
+    if (h && h.kind === 'rewind') { if (S.rw) C.rwClose(); else if (!C.rwOpen(false)) { const why = C.rwBlockReason(); if (why === 'no uses left') SCENE.setStatus(`되돌리기는 한 스테이지에 ${C.REWIND_MAX}회까지입니다.`); } return; }
+    if (S.rw) {
+      if (h && h.kind === 'rwPrev') C.rwStep(-1); else if (h && h.kind === 'rwNext') C.rwStep(1);
+      else if (h && h.kind === 'rwCancel') C.rwClose(); else if (h && h.kind === 'rwGo') C.rwConfirm();
+      else if (h && !S.rw.defeat && (h.kind === 'play' || h.kind === 'auto')) { /* 아래에서 처리: 지금 보이는 라운드로 확정 */ }
+      else return;
     }
-    if (h && h.kind === 'rewind') { if (S.battle && !S.battle.result && S.history && S.history.length && S.rewindLeft > 0) SCENE.rewindOpen = true; else if (S.rewindLeft <= 0) SCENE.setStatus(`되돌리기는 한 전투에 ${C.REWIND_MAX}회까지입니다.`); return; }
-    if (h && h.kind === 'unit') C.inspect({ kind: 'unit', unit: h.data });
+    if (h && (h.kind === 'unit' || h.kind === 'tslot')) C.inspect({ kind: 'unit', unit: h.data });
     if (h && h.kind === 'skill' && h.data) C.inspect({ kind: 'skill', skill: h.data, unit: m ? m.unit : (S.pending && S.pending.unit) || (S.lastAction && S.lastAction.actor) });
     if (!h) { if (m && m.sel && m.mode !== 'wait') C.manualCancelTarget(); return; } // 빈 곳 탭: 대상 선택 취소(ConfirmCancel)
     switch (h.kind) {
@@ -140,10 +143,17 @@
       case 'wait': if (m) C.manualChooseWait(); break;
       case 'confirm': if (m && m.sel && (!m.needPlay || (m.mode === 'move' && C.sysOn('moveConfirm')))) C.manualExecute(); break;
       case 'play': C.playConfirmed(); break;
+      case 'pvEffects': SCENE.pvEffOpen = !SCENE.pvEffOpen; break;
+      case 'pvExpand': SCENE.pvOpen = SCENE.pvOpen === h.data ? null : h.data; break; // V1.45: 잘린 줄 펼치기·접기(한 번에 한 줄)
       case 'restart': C.startBattle(); break;
       case 'auto': C.setAuto(!C.isAuto()); break;
       case 'speed': cycleSpeed(); break;
-      case 'unit': if (m) { if (!C.manualClickUnit(h.data) && m.sel && m.mode !== 'wait') C.manualCancelTarget(); } break;
+      case 'tslot': if (S.round) C.manualSelectUnit(h.data); break;
+      case 'unit':
+        if (m && C.manualClickUnit(h.data)) break;
+        if (S.round && C.isPC(h.data) && C.manualSelectUnit(h.data)) break; // 구형: 아군을 누르면 그 전투원의 행동을 (다시) 고른다
+        if (m && m.sel && m.mode !== 'wait') C.manualCancelTarget();
+        break;
       case 'cell': if (m) C.manualClickCell(h.data.team, h.data.pos); break;
       case 'log': if (window.WM) WM.show('log'); break;
       default: break;
@@ -154,7 +164,7 @@
   // 피해 숫자는 동작 중간(hitDelay)에 뜨고, 그때까지 체력 막대는 이전 값을 유지한다(인게임 타이밍)
   SCENE.hp = new Map(); SCENE.hpHold = new Map();
   SCENE.actionArrows = [];
-  C.on('rewind', () => { SCENE.hp = new Map(); SCENE.hpHold = new Map(); SCENE.actionArrows = []; SCENE.pops = []; SCENE.track = { pos: new Map(), enter: new Map(), winner: null, ruid: 0 }; SCENE.rewindOpen = false; });
+  C.on('rewind', () => { SCENE.hp = new Map(); SCENE.hpHold = new Map(); SCENE.actionArrows = []; SCENE.pops = []; SCENE.track = { pos: new Map(), enter: new Map(), winner: null, ruid: 0 }; });
   C.on('action', (info) => {
     addActionArrows(info);
     const at = performance.now() + (info.hitDelay || 0) * 1000;
@@ -314,16 +324,58 @@
     ctx.save(); ctx.beginPath(); ctx.ellipse(c.x, c.y, rx, ry, 0, 0, Math.PI * 2); ctx.strokeStyle = color; ctx.lineWidth = strong ? 4 : 2; ctx.stroke();
     if (strong) { ctx.fillStyle = color.replace(/[\d.]+\)$/, '.18)'); ctx.fill(); } ctx.restore();
   }
+  // V1.43: 범위 스킬 피격 칸 표시(원작 StageMapData.SetGridViewSplashTarget → UI_Grid_Hit_Area). 대상(칸)을 고르면 스킬이 맞히는 칸을
+  //  빈 칸까지 모두 켠다. 적 쪽 칸은 빨강(UI_Grid_enemy_Hit_Area), 아군 쪽 칸은 어두운 청록(UI_Grid_player_Hit_Area).
+  //  열마다 0.1초씩 늦게 살짝 튀어 오르며 켜진다(CreatureTouchHit delay = Cell % 열 수 × 0.1).
+  function hitAreaCells(m) {
+    if (!m || !m.sel || m.sel.skillKey === C.MOVE || m.sel.skillKey === C.WAIT) return null;
+    const u = m.unit, sk = u && (C.activeSkills(u).find((s) => s.key === m.sel.skillKey));
+    if (!sk) return null;
+    const tt = C.num(sk.table, 'TargetType'), grid = C.L.T('Table_Grid', C.str(sk.levelTable, 'GridIndex'));
+    if (!grid) return null;
+    const gd = C.L.combat.gridData(grid);
+    let side, center;
+    if (tt === TT.ENEMY_GRID || tt === TT.OUR_GRID) {
+      if (m.sel.targetGridPos === undefined || m.sel.targetGridPos === 255) return null;
+      side = m.cands && m.cands.side !== undefined ? m.cands.side : (tt === TT.ENEMY_GRID ? (C.isMob(u) ? 1 : 0) : (C.isMob(u) ? 0 : 1)); center = m.sel.targetGridPos;
+    } else {
+      const t = m.sel.targetAid ? C.byAid(m.sel.targetAid) : null; if (!t || gd.length < 2) return null; // 단일 대상은 표시하지 않는다
+      side = t.team; center = t.oriGridPos !== undefined ? t.oriGridPos : t.gridPos;
+    }
+    const sp = C.num(grid, 'StandardPoint'), use = C.num(grid, 'UsePoint');
+    const dr = (Math.floor(center / 3) + 1) - (Math.floor(sp / 3) + 1), dc = (center % 3) - (sp % 3);
+    const cells = [];
+    for (const g of gd) { const r = Math.floor((g.pos - 1) / 3) + 1 + (use ? dr : 0), c = (g.pos - 1) % 3 + (use ? dc : 0); if (c >= 0 && c <= 2 && r >= 1 && r <= 3) { const slot = (r - 1) * 3 + c; if (!cells.includes(slot)) cells.push(slot); } }
+    return cells.length ? { side, cells, key: [m.sel.skillKey, side, center].join('|') } : null;
+  }
+  function drawHitArea(ctx, ha, now) {
+    if (!SCENE._ha || SCENE._ha.key !== ha.key) SCENE._ha = { key: ha.key, t0: now };
+    const cols = new Set(ha.cells.map((s) => s % 3)).size;
+    const enemy = ha.side === 0;
+    const fill = enemy ? [200, 36, 18] : [33, 84, 103], edge = enemy ? 'rgba(255,90,60,.95)' : 'rgba(90,200,230,.95)';
+    for (const slot of ha.cells) {
+      const c = cellPos(ha.side, slot), t = (now - SCENE._ha.t0) / 1000 - (slot % 3) % cols * 0.1;
+      if (t <= 0) continue;
+      const k = t < 0.12 ? t / 0.12 * 1.12 : t < 0.25 ? 1.12 - (t - 0.12) / 0.13 * 0.12 : 1; // 튀어 오름
+      const pulse = 0.8 + 0.2 * Math.sin(now / 260);
+      const rx = 68 * c.f * k, ry = 26 * c.f * k;
+      ctx.save(); ctx.beginPath(); ctx.ellipse(c.x, c.y, rx, ry, 0, 0, Math.PI * 2);
+      ctx.shadowColor = edge; ctx.shadowBlur = 18 * c.f; ctx.fillStyle = `rgba(${fill[0]},${fill[1]},${fill[2]},${(0.78 * pulse).toFixed(3)})`; ctx.fill();
+      ctx.shadowBlur = 0; ctx.lineWidth = 4; ctx.strokeStyle = edge; ctx.stroke(); ctx.restore();
+    }
+  }
   function drawCells(ctx, m, pv) {
     const b = C.S.battle;
+    const ha = hitAreaCells(m); SCENE._haRects = ha ? ha.cells.map((slot) => { const c = cellPos(ha.side, slot); return { x: c.x - 72 * c.f, y: c.y - 30 * c.f, w: 144 * c.f, h: 60 * c.f }; }) : null;
+    if (ha) drawHitArea(ctx, ha, performance.now()); else SCENE._ha = null;
     // 이동 후보 / 범위형 스킬 기준 칸 후보
     if (m && m.mode === 'move' && m.cands) for (const p of m.cands.cells) { const c = cellPos(1, p); drawCellMark(ctx, c, 'rgba(120,230,140,.9)', true); hit(c.x - 46 * c.f, c.y - 16 * c.f, 92 * c.f, 32 * c.f, 'cell', { team: 1, pos: p }); }
     if (m && m.mode === 'skill' && m.cands && m.cands.kind === 'cell' && m.cands.fixed === null && !m.sel) for (const p of m.cands.cells) { const c = cellPos(m.cands.side, p); drawCellMark(ctx, c, 'rgba(255,120,80,.9)', true); hit(c.x - 46 * c.f, c.y - 16 * c.f, 92 * c.f, 32 * c.f, 'cell', { team: m.cands.side, pos: p }); }
     if (m && m.sel && m.sel.skillKey === C.MOVE) { const c = cellPos(1, m.sel.targetGridPos); drawCellMark(ctx, c, 'rgba(120,230,140,1)', true); const im = faceImg(m.unit); if (im) circleClip(ctx, im, c.x, c.y - 40 * c.f, 60 * c.f); text(ctx, '이동', c.x, c.y + 20 * c.f, { size: 16, align: 'center', color: '#8ce62e' }); }
     // 미리보기 범위 칸(격자 배율)
     if (pv && C.sysOn('preview')) {
-      for (const r of pv.targets) { if (r.dmgN === undefined && !r.ally) continue; const c = unitPos(r.unit); drawCellMark(ctx, c, r.ally ? 'rgba(120,200,255,.8)' : 'rgba(255,170,60,.9)', true); if (r.gridRate) text(ctx, Math.round(r.gridRate * 100) + '%', c.x, c.y + 24 * c.f, { size: 16, align: 'center', color: '#ffd86e' }); }
-      if (pv.gridPos !== undefined && pv.gridPos !== 255 && (pv.tt === TT.ENEMY_GRID || pv.tt === TT.OUR_GRID)) { const side = pv.tt === TT.ENEMY_GRID ? (C.isMob(pv.actor) ? 1 : 0) : (C.isMob(pv.actor) ? 0 : 1); const c = cellPos(side, pv.gridPos); drawCellMark(ctx, c, 'rgba(255,230,120,1)', true); }
+      for (const r of pv.targets) { if (r.dmgN === undefined && !r.ally) continue; const c = unitPos(r.unit); if (!ha) drawCellMark(ctx, c, r.ally ? 'rgba(120,200,255,.8)' : 'rgba(255,170,60,.9)', true); if (r.gridRate) text(ctx, Math.round(r.gridRate * 100) + '%', c.x, c.y + 24 * c.f, { size: 16, align: 'center', color: '#ffd86e' }); }
+      if (!ha && pv.gridPos !== undefined && pv.gridPos !== 255 && (pv.tt === TT.ENEMY_GRID || pv.tt === TT.OUR_GRID)) { const side = pv.tt === TT.ENEMY_GRID ? (C.isMob(pv.actor) ? 1 : 0) : (C.isMob(pv.actor) ? 0 : 1); const c = cellPos(side, pv.gridPos); drawCellMark(ctx, c, 'rgba(255,230,120,1)', true); }
     }
     // 수동 선택 중 후보 유닛 칸
     if (m && m.mode === 'skill' && m.cands && m.cands.kind === 'unit' && !m.sel) for (const t of m.cands.units) { const c = unitPos(t); drawCellMark(ctx, c, 'rgba(255,90,70,.9)', true); }
@@ -422,7 +474,7 @@
   // 적 행동 예측 표식 (EnemyPredict.DrawEnemyPrediction): 대상 아군 머리 위 "예상 적이름 → 스킬명"
   function drawTurnIndicator(ctx, u) {
     const S = C.S, bx = unitBox(u), p = bx.p, dead = u.hp <= 0;
-    const actingNow = S.pending ? S.pending.unit : S.lastAction && performance.now() < S.lastAction.t0 + S.lastAction.animDur * 1000 ? S.lastAction.actor : null;
+    const actingNow = S.round ? (S.manual ? S.manual.unit : null) : S.pending ? S.pending.unit : S.lastAction && performance.now() < S.lastAction.t0 + S.lastAction.animDur * 1000 ? S.lastAction.actor : null;
     if (!dead && actingNow === u) {
       {
         const scale = p.f, w = 64 * scale, h = 34 * scale;
@@ -499,40 +551,52 @@
     text(ctx, SPEED_LABEL[spd], bx + bw - 16, by + bh / 2, { size: 30, align: 'right', color: spd === 1 ? '#fff' : '#ffd166' });
     hit(bx, by, bw, bh, 'speed', null);
   }
-  // 턴 되돌리기 버튼(V1.34): 배속 버튼 왼쪽. 누르면 돌아갈 아군 차례를 고르는 팝업. 한 전투에 최대 3회
+  // V1.47: 라운드 되돌리기 버튼 — 유니티 클라처럼 상단 아이콘 줄(battleBtnGrid)의 BGM 버튼 왼쪽에 같은 원형 버튼(UI_Icon_Rotate 좌우 반전),
+  //  오른쪽 아래에 남은 횟수(0이면 빨강). 쓸 수 없을 때는 흐리게(UIButton 비활성).
   function drawRewindButton(ctx) {
     const S = C.S; if (!S.battle) return;
-    const left = S.rewindLeft == null ? C.REWIND_MAX : S.rewindLeft, n = (S.history || []).length;
-    const usable = !S.battle.result && left > 0 && n > 0;
-    const bw = 230, bh = 64, bx = W / 2 + 843 - 12 - bw, by = H / 2 - 432;
-    ctx.save();
-    ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(bx, by, bw, bh);
-    ctx.strokeStyle = usable ? '#7ddcff' : 'rgba(223,231,240,.4)'; ctx.lineWidth = 2; ctx.strokeRect(bx + 1, by + 1, bw - 2, bh - 2);
+    const bgm = UI.find('battle', 'battleBGMSetting/battleBGMSetting'), br = bgm ? bgm.rect : [303, 443, 357, 497]; // BGM 버튼 한 칸(90) 왼쪽, 그리드 맨 앞
+    const cx = W / 2 + (br[0] + br[2]) / 2 - 90, cy = H / 2 - (br[1] + br[3]) / 2, left = S.rewindLeft == null ? C.REWIND_MAX : S.rewindLeft;
+    const usable = !!S.rw || !C.rwBlockReason();
+    ctx.save(); if (!usable) ctx.globalAlpha = 0.45;
+    const glow = sprite('glow'); if (glow) { ctx.save(); ctx.globalAlpha *= 0.253; ctx.filter = 'brightness(0)'; ctx.drawImage(glow, cx - 57, cy - 57, 114, 114); ctx.restore(); }
+    const bg = sprite('circle_128');
+    if (bg) { ctx.save(); ctx.globalAlpha *= 0.49; ctx.filter = 'brightness(0.57)'; ctx.drawImage(bg, cx - 27, cy - 27, 54, 54); ctx.restore(); }
+    else { ctx.fillStyle = 'rgba(146,146,146,.49)'; ctx.beginPath(); ctx.arc(cx, cy, 27, 0, Math.PI * 2); ctx.fill(); }
+    const ic = sprite('UI_Icon_Rotate');
+    if (ic) { ctx.save(); ctx.translate(cx, cy); ctx.scale(-1, 1); ctx.drawImage(ic, -16, -17, 32, 34); ctx.restore(); }
+    else { // 아이콘이 없을 때: 반시계 화살표
+      ctx.save(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.beginPath(); ctx.arc(cx, cy, 11, -Math.PI * 0.15, Math.PI * 1.35); ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.beginPath(); const ax = cx + 11 * Math.cos(-Math.PI * 0.15), ay = cy + 11 * Math.sin(-Math.PI * 0.15); ctx.moveTo(ax + 7, ay - 2); ctx.lineTo(ax - 4, ay - 8); ctx.lineTo(ax - 2, ay + 5); ctx.closePath(); ctx.fill(); ctx.restore();
+    }
     ctx.restore();
-    text(ctx, '턴 되돌리기', bx + 16, by + bh / 2, { size: 20, color: usable ? '#dfe7f0' : 'rgba(223,231,240,.5)' });
-    text(ctx, `${left}/${C.REWIND_MAX}`, bx + bw - 16, by + bh / 2, { size: 26, align: 'right', color: usable ? '#7ddcff' : 'rgba(223,231,240,.5)' });
-    hit(bx, by, bw, bh, 'rewind', null);
+    text(ctx, String(left), cx + 54 * 0.38, cy + 54 * 0.38, { size: 22, align: 'center', color: left > 0 ? '#fff' : '#ff5959' });
+    hit(cx - 30, cy - 30, 60, 60, 'rewind', null);
   }
+  // 선택 바(RoundRewindBar): 화면 가운데 400x224. 남은 횟수 / [◀] N라운드 [▶] / [취소] [되돌리기]
   function drawRewindPopup(ctx) {
-    const S = C.S; if (!SCENE.rewindOpen || !S.battle) return;
-    const hist = (S.history || []).slice(-12).reverse(); // 최근 12개, 최신이 위
-    const rowH = 56, pw = 620, ph = 120 + rowH * Math.max(1, hist.length);
-    const px = W / 2 - pw / 2, py = H / 2 - ph / 2;
-    ctx.save(); ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(0, 0, W, H); ctx.restore(); // 뒤를 어둡게
-    hit(0, 0, W, H, 'rewindClose', null, 'default');
-    ctx.save(); ctx.fillStyle = 'rgba(14,22,34,.96)'; ctx.beginPath(); ctx.roundRect(px, py, pw, ph, 10); ctx.fill(); ctx.strokeStyle = '#7ddcff'; ctx.lineWidth = 2; ctx.stroke(); ctx.restore();
-    hit(px, py, pw, ph, 'rewindPanel', null, 'default');
-    text(ctx, '돌아갈 차례 고르기', px + 24, py + 34, { size: 26, color: '#7ddcff' });
-    text(ctx, `남은 횟수 ${S.rewindLeft}/${C.REWIND_MAX} · 고른 차례가 시작되는 순간으로 돌아가고 그 뒤 기록은 지워집니다`, px + 24, py + 70, { size: 17, color: '#aab8c8' });
-    hist.forEach((h, i) => {
-      const y = py + 96 + i * rowH, idx = S.history.indexOf(h), cur = idx === S.history.length - 1 && S.manual && S.manual.unit === h.unit;
-      ctx.save(); ctx.fillStyle = cur ? 'rgba(125,220,255,.10)' : 'rgba(255,255,255,.06)'; ctx.beginPath(); ctx.roundRect(px + 20, y, pw - 40, rowH - 8, 6); ctx.fill(); ctx.restore();
-      const im = faceImg(h.unit); if (im) circleClip(ctx, im, px + 48, y + (rowH - 8) / 2, 40);
-      text(ctx, `${h.no}번째 차례 · 라운드 ${h.round} · ${h.name}`, px + 80, y + (rowH - 8) / 2, { size: 21, color: '#fff' });
-      text(ctx, cur ? '지금 차례' : '여기로', px + pw - 36, y + (rowH - 8) / 2, { size: 19, align: 'right', color: cur ? '#aab8c8' : '#7ddcff' });
-      hit(px + 20, y, pw - 40, rowH - 8, 'rewindPick', idx);
-    });
-    text(ctx, '닫기: 바깥을 누르세요', px + pw - 24, py + ph - 20, { size: 16, align: 'right', color: '#aab8c8' });
+    const S = C.S, R = S.rw;
+    if (S.rwBanner) { const t = (performance.now() - S.rwBanner.t0) / 1000; if (t > 1.4) S.rwBanner = null; else { ctx.save(); ctx.globalAlpha = t < 0.2 ? t / 0.2 : t > 1.1 ? (1.4 - t) / 0.3 : 1; ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(0, H / 2 - 60, W, 120); ctx.restore(); text(ctx, `Round ${String(S.rwBanner.round).padStart(2, '0')}`, W / 2, H / 2, { size: 64, align: 'center', color: '#ffd200', lw: 6 }); } }
+    if (!R || !S.battle) return;
+    const BW = 400, BH = 224, cx = W / 2, cy = H / 2, X = (x) => cx + x, Y = (y) => cy - y;
+    const BTN = 'rgba(64,64,64,.95)', GO = 'rgb(242,184,13)', DIS = 'rgba(64,64,64,.4)';
+    hit(cx - BW / 2, cy - BH / 2, BW, BH, 'rwPanel', null, 'default');
+    ctx.save(); ctx.fillStyle = 'rgba(0,0,0,.72)'; ctx.fillRect(cx - BW / 2, cy - BH / 2, BW, BH); ctx.restore();
+    const box = (x, y, w, h, col, kind) => { ctx.save(); ctx.fillStyle = col; ctx.fillRect(X(x) - w / 2, Y(y) - h / 2, w, h); ctx.restore(); if (kind) hit(X(x) - w / 2, Y(y) - h / 2, w, h, kind); };
+    // 남은 횟수
+    { const a = '남은 횟수 ', n = String(S.rewindLeft), c = ` / ${C.REWIND_MAX}`; ctx.save(); ctx.font = '700 26px "Noto Sans KR", "Malgun Gothic", sans-serif'; const w = ctx.measureText(a + n + c).width; ctx.restore();
+      let px = X(0) - w / 2; px += text(ctx, a, px, Y(82), { size: 26 }); px += text(ctx, n, px, Y(82), { size: 26, color: '#ffd200' }); text(ctx, c, px, Y(82), { size: 26 }); }
+    // ◀ N라운드 ▶
+    const i = R.index, last = R.list.length - 1, e = R.list[i];
+    box(-148, 22, 72, 64, i > 0 ? BTN : DIS, 'rwPrev'); text(ctx, '◀', X(-148), Y(22), { size: 30, align: 'center' });
+    box(148, 22, 72, 64, i < last ? BTN : DIS, 'rwNext'); text(ctx, '▶', X(148), Y(22), { size: 30, align: 'center' });
+    if (i === last && R.defeat) text(ctx, '패배', X(0), Y(22), { size: 36, align: 'center', color: '#ff5050' });
+    else if (i === last) { ctx.save(); ctx.font = '700 36px "Noto Sans KR", "Malgun Gothic", sans-serif'; const w1 = ctx.measureText(`${e.round}라운드 `).width; ctx.font = '700 36px "Noto Sans KR", "Malgun Gothic", sans-serif'; const w2 = ctx.measureText('(현재)').width; ctx.restore();
+      const px = X(0) - (w1 + w2) / 2; text(ctx, `${e.round}라운드 `, px, Y(22), { size: 36 }); text(ctx, '(현재)', px + w1, Y(22), { size: 36, color: '#aaaaaa' }); }
+    else text(ctx, `${e.round}라운드`, X(0), Y(22), { size: 36, align: 'center', color: '#ffd200' });
+    box(0, -22, BW - 40, 2, 'rgba(255,255,255,.15)');
+    box(-90, -66, 164, 64, BTN, 'rwCancel'); text(ctx, '취소', X(-90), Y(-66), { size: 30, align: 'center' });
+    box(90, -66, 164, 64, GO, 'rwGo'); text(ctx, '되돌리기', X(90), Y(-66), { size: 30, align: 'center', color: '#000', outline: false });
   }
   function cycleSpeed() {
     const order = [1, 2, 3, 4]; const cur = order.includes(+C.setup.speed) ? +C.setup.speed : 1;
@@ -564,7 +628,8 @@
     ctx.fillStyle = 'rgba(170,178,190,0.80)'; ctx.fill();
     const effs = curSk && who ? C.effectsOf(who, curSk).filter((e) => e.icon).slice(0, 5) : [];
     effs.forEach((e, i) => { const im = sprite(e.icon); if (im) ctx.drawImage(im, R - 290 + i * 40, B - 257, 34, 34); });
-    // 총 AP "AP n" (행동 중인 유닛의 AP 게이지)
+    // 총 AP (total_AP: "AP n 행동점수") — 고른 칸의 남은 AP
+    if (m && m.slot) { text(ctx, 'AP', R - 735, B - 205, { size: 24, color: '#5ec8f0' }); text(ctx, (Math.round(m.slot.ap * 100) / 100).toString(), R - 695, B - 210, { size: 38, color: '#fff' }); text(ctx, '행동점수', R - 735, B - 172, { size: 19, color: '#c8d2de' }); }
     // 버튼 4개
     const skills = who ? C.activeSkills(who) : [];
     const s1 = skills.find((s) => C.slotOf(s) === 1), s2 = skills.find((s) => C.slotOf(s) === 2);
@@ -600,11 +665,11 @@
       // AP 배지 / Move / Wait
       const bcx = gx + 16, bcy = B + SKP.badgeY;
       roundPath(ctx, bcx - SKP.badgeW / 2, bcy - SKP.badgeH / 2, SKP.badgeW, SKP.badgeH, 12); ctx.fillStyle = 'rgba(14,15,19,0.95)'; ctx.fill(); ctx.strokeStyle = 'rgba(200,170,90,0.9)'; ctx.lineWidth = 1.5; ctx.stroke();
-      const apBadge = C.sysOn('skillApReturn') || C.sysOn('moveApCost');
-      if (kind === 'skill' && apBadge) { const ap = sk ? num(sk.levelTable, 'NeedActionPoint') : 0; const w1 = text(ctx, 'AP', bcx - 24, bcy + 1, { size: 19, color: '#5ec8f0', outline: false }); text(ctx, `-${ap}`, bcx - 24 + w1 + 4, bcy + 1, { size: 23, color: '#fff', outline: false }); }
+      const apBadge = true; // 구형: 스킬 버튼마다 소모 AP(skill_AP_box) 표시
+      if (kind === 'skill' && apBadge) { const ap = sk && who ? L.battle.actionCost(who, sk.key) : 0; const w1 = text(ctx, 'AP', bcx - 24, bcy + 1, { size: 19, color: '#5ec8f0', outline: false }); text(ctx, `-${ap}`, bcx - 24 + w1 + 4, bcy + 1, { size: 23, color: '#fff', outline: false }); }
       else if (kind === 'skill') text(ctx, `Skill${k + 1}`, bcx, bcy + 1, { size: 21, align: 'center', color: '#fff', outline: false });
-      else if (kind === 'move' && C.sysOn('moveApCost')) { const w1 = text(ctx, 'AP', bcx - 24, bcy + 1, { size: 19, color: '#5ec8f0', outline: false }); text(ctx, '-2', bcx - 24 + w1 + 4, bcy + 1, { size: 23, color: '#fff', outline: false }); } // 이동 AP 20 = 소모 AP 2
-      else if (kind === 'wait' && apBadge) { const w1 = text(ctx, 'AP', bcx - 24, bcy + 1, { size: 19, color: '#5ec8f0', outline: false }); text(ctx, '-5', bcx - 24 + w1 + 4, bcy + 1, { size: 23, color: '#fff', outline: false }); } // 대기 AP 50 = 소모 AP 5
+      else if (kind === 'move') { const w1 = text(ctx, 'AP', bcx - 24, bcy + 1, { size: 19, color: '#5ec8f0', outline: false }); text(ctx, '-' + (L.C.TURN_POINT_MOVE || 2), bcx - 24 + w1 + 4, bcy + 1, { size: 23, color: '#fff', outline: false }); }
+      else if (kind === 'wait') { const w1 = text(ctx, 'AP', bcx - 24, bcy + 1, { size: 19, color: '#5ec8f0', outline: false }); text(ctx, '-' + (L.C.TURN_POINT_WAIT || 1), bcx - 24 + w1 + 4, bcy + 1, { size: 23, color: '#fff', outline: false }); }
       else text(ctx, kind === 'move' ? 'Move' : 'Wait', bcx, bcy + 1, { size: 23, align: 'center', color: '#fff', outline: false });
       // 3x3 범위 격자
       let on = [];
@@ -625,15 +690,16 @@
     ov['UI_penel_rightTop/btnAnomaly'] = { active: false };
     ov['btnBattleLog/Label (1)'] = { text: '기록' };
     // 실행 중 쓰지 않거나 숨겨 두는 것들(원작 코드가 끄거나 화면 밖에 두는 것)
-    for (const k of ['Panel_StageBattle/lblScreenRound', 'UICreatureTooltip', 'Panel_StageBattle/lblBtnT', 'lblCenterDesc', 'targetCutIn', 'targetCut_ori', 'CutIn1', 'CutIn2', 'CutIn3', 'Panel_StageBattle/GameObject', 'btnStepBytStep', 'player_squad', 'UI_penel_bottom/skill_penel', 'round_label_main', 'delayWrapper', 'skill_icon_frame (2)', 'skill_icon_frame (3)', 'tactic_viewer', 'speed_control', 'btnBattleLog/bg']) ov[k] = { active: false };
+    for (const k of ['Panel_StageBattle/lblScreenRound', 'UICreatureTooltip', 'Panel_StageBattle/lblBtnT', 'lblCenterDesc', 'targetCutIn', 'targetCut_ori', 'CutIn1', 'CutIn2', 'CutIn3', 'Panel_StageBattle/GameObject', 'btnStepBytStep', 'player_squad', 'UI_penel_bottom/skill_penel', 'delayWrapper', 'transLine1_2', 'transLine2_3', 'skill_icon_frame (2)', 'skill_icon_frame (3)', 'tactic_viewer', 'speed_control', 'btnBattleLog/bg']) ov[k] = { active: false };
     // 오른쪽 위: 자동 전투 토글 (BattleAutoActive / BattleAutoLock), LOG
     const auto = C.isAuto();
     ov['battleAuto/BattleAutoActive'] = { active: auto, hit: 'auto' }; ov['battleAuto/BattleAutoLock'] = { active: !auto, hit: 'auto' };
     ov['BattleAutoActive/BgSp'] = { hit: 'auto' }; ov['BattleAutoLock/BgSp'] = { hit: 'auto' };
     ov['UI_penel_rightTop/btnBattleLog'] = { hit: 'log' };
     // 행동 개시 (이동·대기 확정 시에만 켜짐: UpdateCurrentRoundPlayButton)
-    const moveConfirm = !!(m && m.sel && m.mode === 'move' && C.sysOn('moveConfirm'));
-    const canPlay = !b || !!S.result || !!(m && m.sel && m.needPlay && !moveConfirm);
+    const moveConfirm = false; // 구형: 이동은 칸을 누르면 바로 예약된다
+    const canPlay = !b || !!S.result || !!(S.round && S.round.ready); // 구형: 모든 전투원의 행동을 고르면 켜짐(SetPlayButtonCheck)
+    ov['wrapper/round_label_main'] = { active: !!b, text: 'Round' }; ov['round_label_main/round_label_count'] = { active: !!b, text: b ? String(b.round).padStart(2, '0') : '' }; // SetRoundText
     ov['UI_penel_right/play_btn_Eye guidance/play_btn_root'] = { active: canPlay }; // 실행할 행동(이동·대기 확정)이 있을 때만 표시
     ov['play_btn_root/play_btn'] = { hit: canPlay ? (!b || S.result ? 'restart' : 'play') : null };
     ov['play_btn_root/play_btn label'] = { text: !b ? '전투 시작' : S.result ? '다시 시작' : '행동 개시' };
@@ -661,160 +727,87 @@
     // 수동 대상 선택 중 미리보기 창 (SkillPreview: 승인 버튼 옆)
     if (m && m.sel && !m.needPlay && pv && C.sysOn('preview')) { const h = SCENE.hits.find((x) => x.kind === 'confirm'); if (h) drawPreviewPanel(ctx, pv, h.x + h.w / 2, h.y + h.h / 2, h.x + h.w / 2 > W * 0.62); }
   }
-  // AP 트랙 (UIBattleCreature 들): Anchor 기준 좌표. 인게임과 같은 순서로 칸을 움직인다.
-  //  라운드 시작 대기 → 진입(직전 칸 → 이전 AP 위치) → 경주(AP 비례 이동) → 유지 → 줄 세우기(1등 칸 비우고 우승자부터 자기 줄에)
-  //  → 우승자는 두 줄 사이 공통 1등 칸으로(0.85 배율), 나머지는 AP 순으로 한 칸씩 앞으로. 경주를 생략한 라운드는 줄 세우기부터.
-  //  새로 생긴 칸(웨이브 시작·소환)은 왼쪽 화면 밖에서 진영별 대기 칸으로 입장한다. 예약(지연) 공격은 독립 AP를 가진 칸으로 함께 선다.
+  // 턴 순서 바 (구형 Panel_StageBattle: UI_penel_bottom/wrapper/sprTurnBar/ScrollView/Anchor 의 UITableCreature)
+  //  라운드 시작 때 받은 턴 목록(BattleRoundCreature: 이번 라운드 → 다음 라운드 → 그 뒤 순)을 Anchor 에서 왼쪽으로 126 간격으로 늘어놓고,
+  //  이번 라운드와 다음 라운드 칸 뒤에 구분선(transLine1_2 / transLine2_3)을 둔다. 칸 위의 AP 칸(1~10 아랫줄, 11~20 윗줄)은
+  //  하늘색이 남는 AP, 노란색이 고른 행동이 쓸 AP(TurnApUse). 행동을 마친 칸은 사라지고, 스킬 승인 뒤 AP 가 10 이상 남으면 두 번째 칸이 생긴다.
+  const TBAR = { STEP: 126, PAD: 3, LINE: 16, Y: 3 };
+  function turnBarEntries(b) {
+    const S = C.S, R = S.round, out = [];
+    const list = (b.s && b.s.turnList ? b.s.turnList : []).filter((t) => t.creature && C.alive(t.creature) && !t.creature.removed);
+    const done = new Set();
+    for (const t of list) {
+      const u = t.creature;
+      if (R && !t.isReserve && t.reserveRound === b.round && C.isPC(u)) {
+        if (done.has(u)) continue; done.add(u);
+        const mine = R.slots.filter((x) => x.unit === u);
+        if (mine.length) { for (const x of mine) out.push({ unit: u, rr: b.round, ap: x.ap, slot: x }); continue; }
+      }
+      out.push({ unit: u, rr: t.reserveRound, ap: t.turnPos, reserve: t.isReserve ? t.reserve : null, predicted: !!t.predicted, first: !t.predicted });
+    }
+    return out;
+  }
   function drawTrack(ctx, now, markers) {
     const b = C.S.battle; if (!b) return;
-    const anchor = UI.find('battle', 'UI_BattleCreatureScroll/ScrollView');
-    const ax = anchor ? anchor.rect[0] : 183 - (1920 - W) / 2, ay = anchor ? anchor.rect[1] : -H / 2;
-    const lay = UI.layout('tbar'); if (!lay.length) return;
-    const S = C.S;
-    if (SCENE.trackBattle !== b) { SCENE.trackBattle = b; SCENE.track = { pos: new Map(), enter: new Map(), winner: null, ruid: 0 }; }
-    const T = SCENE.track;
-    const easeInOut = (p) => (p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2), easeOut = (p) => 1 - (1 - p) * (1 - p);
-    const clamp01 = (v) => Math.max(0, Math.min(1, v)), lerp = (p, q, k) => p + (q - p) * k;
-    const mix = (p, q, k) => ({ x: lerp(p.x, q.x, k), y: lerp(p.y, q.y, k), s: lerp(p.s === undefined ? AP_TRACK.SCALE : p.s, q.s === undefined ? AP_TRACK.SCALE : q.s, k) });
-    // GetApTrackSlotPosition: 공통 1등 칸(우승자 확대 폭만큼) 뒤로 102 간격. GetApTrackPosition: 왼쪽 끝 ~ 2등 칸을 AP 0~100 으로
-    const ratio = AP_TRACK.WINNER_SCALE / AP_TRACK.SCALE, winnerSlot = Math.max(1, ratio);
-    const slotX = (i) => AP_TRACK.RIGHT_X - (Math.max(0, i) + winnerSlot) * AP_TRACK.SLOT - AP_TRACK.WINNER_GAP;
-    const apX = (ap) => lerp(AP_TRACK.LEFT_X, slotX(0), clamp01(ap / 100));
-    const trackY = (ally) => (ally ? AP_TRACK.ALLY_Y : AP_TRACK.ENEMY_Y);
-    const faceWidget = UI.find('tbar', 'UIBattleCreature/TbarIcon'); const fr = faceWidget ? faceWidget.rect : [-120, 0, 0, 120];
-    // GetFirstApTrackSlotPosition: 초상화의 오른쪽 경계와 세로 중심을 고정한 채 확대한다
-    const firstPos = { x: AP_TRACK.RIGHT_X - fr[2] * AP_TRACK.SCALE * (ratio - 1), y: AP_TRACK.FIRST_Y - (fr[1] + fr[3]) / 2 * AP_TRACK.SCALE * (ratio - 1), s: AP_TRACK.WINNER_SCALE };
-    const slotPos = (it, i) => ({ x: slotX(i), y: trackY(it.ally), s: AP_TRACK.SCALE });
-    const apPos = (it, ap) => ({ x: apX(ap), y: trackY(it.ally), s: AP_TRACK.SCALE });
-
-    // 트랙 항목: 살아 있는 유닛 + 독립 AP를 가진 예약(지연) 공격 (AddReservedActionPointUI)
-    const items = [];
-    for (const u of b.units) if (C.alive(u)) items.push({ key: 'u' + u.aid, u, ally: C.isPC(u) || (u.type === 'SUMMON' && u.team === 1), pre: u.preTurnPos === undefined ? u.turnPos : u.preTurnPos, cur: u.turnPos });
-    for (const r of b.reserveSkills || []) if (r.owner && C.alive(r.owner)) {
-      if (!r._uid) r._uid = ++T.ruid;
-      items.push({ key: 'r' + r._uid, u: r.owner, reserve: r, ally: C.isPC(r.owner) || r.owner.team === 1, pre: r.previousActionPoint || 0, cur: r.actionPoint || 0 });
-    }
-    const byKey = new Map(items.map((it) => [it.key, it]));
-    const ranked = (wk) => items.filter((it) => it.key !== wk).sort((p, q) => (q.cur - p.cur) || (p.u.aid - q.u.aid)); // TurnValue 내림차순, Aid 보조
-    // coArrangeApTrackSlots 1단계: 1등 칸을 비워 둔 채 우승자부터 자기 진영 칸에 줄 세움. 2단계: 우승자는 공통 1등 칸, 나머지는 한 칸 앞으로
-    // 줄 세우기를 끄면(기본) 경주가 끝나도 각 칸을 AP 비례 위치에 두고 우승자만 공통 1등 칸으로 올린다. 재출발 위치(예: 60)가 그대로 보인다 (2026-10-31)
-    const useLineup = C.optOn('hud', 'lineup');
-    const lineupLayout = (wk) => {
-      const out = new Map();
-      if (!useLineup) { for (const it of items) out.set(it.key, apPos(it, it.cur)); return out; }
-      const w = byKey.get(wk), line = w ? [w].concat(ranked(wk)) : ranked(wk); line.forEach((it, i) => out.set(it.key, slotPos(it, i))); return out;
+    const S = C.S, lay = UI.layout('tbar'); if (!lay.length) return;
+    const anc = UI.find('battle', 'sprTurnBar/ScrollView/Anchor');
+    const ax = anc ? anc.rect[0] : 319 - (2340 - W) / 2, ay = anc ? anc.rect[1] : -491;
+    const clip = UI.find('battle', 'sprTurnBar/dragScrollView');
+    const cr = clip ? clip.rect : [ax - 1212, ay - 12, ax + 38, ay + 198];
+    const entries = turnBarEntries(b);
+    // 칸·구분선 배치(오른쪽 → 왼쪽)
+    let x = -TBAR.PAD; const cells = [], lines = [];
+    const group = (e) => Math.max(0, Math.min(2, e.rr - b.round));
+    const pushLines = (g) => { while (lines.length < g) { lines.push(x); x -= TBAR.LINE; } };
+    for (const e of entries) { pushLines(group(e)); cells.push({ e, x }); x -= TBAR.STEP; }
+    pushLines(2);
+    // 라운드 시작 연출 중(게이지가 차오르는 동안)에는 칸 위 AP 를 숨겼다가, 끝나면 칸으로 옮겨 온 것처럼 보인다
+    const ph = apPhase(now), intro = ph && (ph.name === 'wait' || ph.name === 'advance' || ph.name === 'hold') && ph.an.round === b.round;
+    const m = S.manual;
+    const actingNow = S.pending ? S.pending.unit : S.lastAction && now < S.lastAction.t0 + (S.lastAction.animDur || 0) * 1000 ? S.lastAction.actor : null;
+    const previewCost = () => {
+      if (!m) return 0;
+      if (m.sel) return L.battle.actionCost(m.unit, m.sel.skillKey);
+      if (m.mode === 'skill' && m.skill) return L.battle.actionCost(m.unit, m.skill.key);
+      if (m.mode === 'move') return L.C.TURN_POINT_MOVE || 2;
+      return 0;
     };
-    const finalLayout = (wk) => {
-      const out = new Map();
-      if (!useLineup) for (const it of items) out.set(it.key, apPos(it, it.cur));
-      else ranked(wk).forEach((it, i) => out.set(it.key, slotPos(it, i)));
-      if (byKey.has(wk)) out.set(wk, Object.assign({}, firstPos)); return out;
-    };
-
-    // 우승자(이번 행동권 주인): 행동 직전 멈춤(pending) 중이면 그 유닛. 멈춤이 없는 라운드는 지금 행동 중인 유닛
-    const pend = S.pending, pt = pend && pend.turn;
-    let winnerKey = pt ? (pt.isReserve && pt.reserve && pt.reserve._uid ? 'r' + pt.reserve._uid : pend.unit ? 'u' + pend.unit.aid : null) : null;
-    const ph = apPhase(now), an = ph && ph.an;
-    const stale = !an || (an.round !== b.round && ph.name === 'done');
-    if (!winnerKey && stale) { const la = S.lastAction; if (la && la.actor && now < la.t0 + (la.animDur || 0) * 1000 && C.alive(la.actor)) winnerKey = 'u' + la.actor.aid; }
-    if (winnerKey) T.winner = winnerKey;
-    const wk = (an && an.winner) || winnerKey || T.winner;
-
-    // 연출 시작 직전 칸 위치를 기억해 두고(진입 단계의 출발점), 새로 생긴 칸은 왼쪽 화면 밖에서 출발한다
-    const idlePos = (it) => T.pos.get(it.key) || null;
-    if (an && ph.name !== 'wait' && !an.start) { an.start = new Map(); for (const it of items) an.start.set(it.key, idlePos(it)); an.winner = wk; }
-    const startOf = (it) => (an && an.start && an.start.get(it.key)) || idlePos(it) || { x: -2000, y: trackY(it.ally), s: AP_TRACK.SCALE };
-
-    const placed = new Map();
-    const animating = an && ph.name !== 'wait' && ph.name !== 'done';
-    if (animating) {
-      const racing = an.phases.some((p) => p.name === 'advance');
-      const lineup = lineupLayout(wk), fin = finalLayout(wk);
-      for (const it of items) {
-        const st = startOf(it); let p;
-        if (ph.name === 'entry') p = mix(st, apPos(it, it.pre), easeInOut(ph.p));
-        else if (ph.name === 'advance') p = apPos(it, lerp(it.pre, it.cur, ph.p));
-        else if (ph.name === 'hold') p = apPos(it, it.cur);
-        else if (ph.name === 'lineup') p = mix(racing ? apPos(it, it.cur) : st, lineup.get(it.key), easeOut(ph.p));
-        else p = mix(lineup.get(it.key), fin.get(it.key), easeOut(ph.p));
-        placed.set(it.key, p); T.pos.set(it.key, p);
-      }
-    } else if (an && ph.name === 'done' && !stale) {
-      const fin = finalLayout(wk);
-      for (const it of items) { const p = fin.get(it.key); placed.set(it.key, p); T.pos.set(it.key, p); }
-    } else {
-      // 대기 중(라운드 시작 대기·행동 재생·연출 없는 라운드): 기억한 칸 위치 유지. 연출 없는 라운드가 바뀌었으면 최종 배치로 바로 정렬
-      const fin = stale && (winnerKey || !an) ? finalLayout(wk) : null;
-      let newN = 0;
-      for (const it of items) {
-        let p = T.pos.get(it.key);
-        if (fin && (p || !T.enter.has(it.key))) p = fin.get(it.key);
-        if (!p) { // PlayApTrackWaitingSlotEntry: 진영별 생성 순서 대기 칸으로 왼쪽 화면 밖에서 입장
-          let en = T.enter.get(it.key);
-          if (!en) {
-            const idx = items.filter((o) => o.ally === it.ally && o !== it && (T.pos.has(o.key) || T.enter.has(o.key))).length;
-            en = { t0: now + newN++ * AP_TRACK.WAVE_INTERVAL * C.timeScale() * 1000, dur: Math.max(1, AP_TRACK.WAVE_ENTRY * C.timeScale() * 1000), to: slotPos(it, idx) };
-            T.enter.set(it.key, en);
-          }
-          const k = clamp01((now - en.t0) / en.dur);
-          p = mix({ x: -2000, y: en.to.y, s: AP_TRACK.SCALE }, en.to, easeOut(k));
-          if (k >= 1) { T.pos.set(it.key, en.to); T.enter.delete(it.key); }
-        } else T.pos.set(it.key, p);
-        placed.set(it.key, p);
-      }
-    }
-    for (const k of Array.from(T.pos.keys())) if (!byKey.has(k)) { T.pos.delete(k); T.enter.delete(k); }
-
-    const showSelect = wk && byKey.has(wk) && !animating; // Tbar_select: 연출이 끝난 뒤 우승자 칸에만
-    const order = items.slice().sort((p, q) => placed.get(p.key).x - placed.get(q.key).x); // 오른쪽 칸이 위에 그려지도록
-    const [ccx, ccy, cw, ch] = AP_TRACK.CLIP;
-    ctx.save(); ctx.beginPath(); ctx.rect(W / 2 + ax + ccx - cw / 2, H / 2 - ay - ccy - ch / 2, cw, ch); ctx.clip();
-    for (const it of order) {
-      const u = it.u, face = faceImg(u), p = placed.get(it.key);
-      const tag = monsterTag(u);
-      const mk = !it.reserve && markers.find((x) => x.enemy === u);
-      const ap = gaugeAp(it.pre, it.cur, ph);
+    ctx.save(); ctx.beginPath(); ctx.rect(W / 2 + cr[0], H / 2 - cr[3], cr[2] - cr[0], cr[3] - cr[1]); ctx.clip();
+    // 구분선 (transLine1_2 / transLine2_3 의 sprLine: 폭 10 높이 50)
+    for (const lx of lines) { const cx = W / 2 + ax + lx, cy = H / 2 - ay; ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.fillRect(cx - 10, cy - 25 - TBAR.Y, 10, 50); }
+    let actMarked = false;
+    for (const { e, x: px } of cells) {
+      const u = e.unit, face = faceImg(u), tag = monsterTag(u);
+      const cur = e.rr === b.round;
+      const selected = !!(m && e.slot && m.slot === e.slot);
+      const acting = !actMarked && !S.round && cur && actingNow === u && !e.predicted;
+      if (acting) actMarked = true;
+      const apInt = Math.max(0, Math.floor(e.ap + 1e-6));
+      const used = e.slot ? (e.slot.sel ? Math.round(e.slot.cost) : selected ? Math.round(previewCost()) : 0) : 0;
+      const keep = Math.max(0, apInt - used);
+      const bubbleSel = e.slot && e.slot.sel ? e.slot.sel : null;
+      const mk = !bubbleSel && !e.reserve && cur && !e.predicted ? markers.find((q) => q.enemy === u) : null;
+      const bubbleIcon = bubbleSel ? (bubbleSel.skillKey === C.MOVE ? 'SkillIconCircle_Move' : bubbleSel.skillKey === C.WAIT ? 'SkillIconCircle_Wait' : C.skillIcon(bubbleSel.skillKey)) : mk ? mk.icon : null;
       const ov = {
-        'UIBattleCreature/TbarIcon': { texture: face, circle: true, fillStyle: face ? undefined : (it.ally ? '#2a4d3a' : '#4d2a2a'), hit: { kind: 'unit', data: u } },
+        'UIBattleCreature/TbarIcon': { texture: e.reserve ? skillImg(C.skillIcon(e.reserve.skillKey)) : face, fillStyle: face ? undefined : (C.isPC(u) ? '#2a4d3a' : '#4d2a2a'), alpha: cur || e.reserve ? 1 : 0.85, hit: { kind: C.isPC(u) && cur && S.round ? 'tslot' : 'unit', data: u } },
         'TbarIcon/uiLable': { active: false }, 'TbarIcon/taget_label': { text: tag, active: !!tag },
-        'TbarIcon/Tbar_select': { active: !!showSelect && it.key === wk },
-        'TbarIcon/Tbar_outline': { color: it.ally ? [1, 0.7655, 0, 1] : [1, 0.35, 0.3, 1] },
-        'TbarIcon/texDelaySkill': { active: !!it.reserve, texture: it.reserve ? skillImg(C.skillIcon(it.reserve.skillKey)) : null, circle: true },
-        'TbarIcon/ActionBubble': { active: !!mk }, 'ActionBubble/ActionBubble_skillIcon': { active: !!mk, texture: mk ? skillImg(mk.icon) : null, circle: true },
+        'TbarIcon/Tbar_select': { active: selected || acting },
+        'TbarIcon/Tbar_outline': { color: C.isPC(u) || (u.type === 'SUMMON' && u.team === 1) ? [1, 0.7655, 0, 1] : [1, 0.35, 0.3, 1] },
+        'TbarIcon/texDelaySkill': { active: !!e.reserve, texture: e.reserve ? face : null },
+        'TbarIcon/ActionBubble': { active: !!bubbleIcon }, 'ActionBubble/ActionBubble_skillIcon': { active: !!bubbleIcon, texture: bubbleIcon ? skillImg(bubbleIcon) : null, circle: true },
         'ActionBubble/ActionBubble_disable': { active: false }, 'ActionBubble_disable/ActionBubble_disable (1)': { active: false },
-        'TurnAp/Top': { active: false }, 'Bottom/Bg/spCur': { fill: clamp01(ap / 100) }, 'Bottom/Bg/spUse': { active: false },
         'TbarIcon/UI_Cha_select_icon_Enemy': { active: false }, 'TbarIcon/UI_Cha_select_icon_player2': { active: false }, 'TbarIcon/UI_ATK_Confirm': { active: false },
+        'UIBattleCreature/TurnApEffect': { active: !e.reserve && !intro && C.optOn('hud', 'apBars') },
+        'TurnAp/Top': { active: apInt >= AP_ACT() },
       };
-      if (!C.optOn('hud', 'apBars')) ov['UIBattleCreature/TurnApEffect'] = { active: false };
-      UI.draw(ctx, lay, { W, H, ox: ax + p.x, oy: ay + p.y, scale: p.s || AP_TRACK.SCALE, ov, hit: hitFromUi });
+      for (let i = 1; i <= 20; i++) {
+        const row = i <= 10 ? 'Bottom' : 'Top';
+        ov[`${row}/Ap/ApSp${i}`] = { active: i <= keep };
+        ov[`${row}/UseAp/UseAp${i}`] = { active: i > keep && i <= apInt };
+      }
+      UI.draw(ctx, lay, { W, H, ox: ax + px, oy: ay + TBAR.Y, scale: 1, ov, hit: hitFromUi });
     }
     ctx.restore();
-    const manual = S.manual;
-    const winnerUnit = wk && byKey.has(wk) ? byKey.get(wk).u : null;
-    // 스킬별 재출발 위치 미리보기: 차례가 시작되면 1번 스킬이 자동으로 눌리므로 그때부터 보인다. 스킬 버튼을 누르면 그 스킬 기준으로 바뀐다.
-    // 이동 후 행동이면 이미 쓴 이동 AP 20을 포함해 계산한다 (2026-10-31)
-    // 라운드 시작 대기·경주 연출이 끝나 실제로 그 전투원의 차례가 된 뒤에만 보인다(연출 중·대기 중에는 미리 보이지 않음)
-    // 이동(이동 시 AP 20 소모가 켜진 경우)과 대기(소모 AP 5 고정)도 같은 방식으로 표시한다
-    const turnArrived = !ph || ph.name === 'done';
-    let previewCost = null; // 트랙 단위 소모량
-    if (manual && manual.mode === 'skill' && manual.skill) previewCost = num(manual.skill.levelTable, 'NeedActionPoint') * 10;
-    else if (manual && manual.mode === 'move' && C.sysOn('moveApCost')) previewCost = 20;
-    else if (manual && manual.mode === 'wait') previewCost = L.battle.WAIT_AP_COST || 50; // '대기 시 회복'이 켜져 있어도 대기는 소모 5 고정 (V1.31)
-    if (C.sysOn('skillReturnPreview') && (C.sysOn('skillApReturn') || C.sysOn('moveApCost')) && manual && previewCost !== null && winnerUnit === manual.unit && turnArrived) {
-      const spent = (manual.unit.flags && manual.unit.flags.apCost) || 0;
-      const percent = Math.max(0, Math.min(100, 100 - spent - previewCost));
-      const ally = C.isPC(manual.unit) || manual.unit.team === 1;
-      const cx = W / 2 + ax + apX(percent) + (fr[0] + fr[2]) / 2 * AP_TRACK.SCALE;
-      const cy = H / 2 - ay - trackY(ally) - (fr[1] + fr[3]) / 2 * AP_TRACK.SCALE;
-      const radius = Math.abs(fr[2] - fr[0]) * AP_TRACK.SCALE / 2;
-      ctx.save();
-      ctx.strokeStyle = '#7ddcff'; ctx.fillStyle = 'rgba(70,180,255,0.18)'; ctx.lineWidth = 3;
-      ctx.setLineDash([7, 5]); ctx.beginPath(); ctx.arc(cx, cy, radius, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(cx, cy - radius - 8); ctx.lineTo(cx, cy + radius + 8); ctx.stroke();
-      ctx.setLineDash([]);
-      text(ctx, `재출발 ${percent}%`, Math.max(95, Math.min(W - 95, cx)), cy - radius - 22, { size: 21, align: 'center', color: '#7ddcff' });
-      ctx.restore();
-    }
   }
   // 유닛 정보 (UICreatureInfo): 발밑 체력 막대(LineView), 선택 시 상태 창(SelectState) + 예상 명중률(SelectTarget)
   // 체력 바 바로 위 AP 게이지(V1.35): 아군·적 공통, 턴 순서 바와 같은 값(경주 연출 중에는 연출 값). 100이 되면 행동
@@ -823,10 +816,11 @@
     const dx = selected && C.isMob(u) ? 8 : 0; // ShowSelectCreatureInfo: 몬스터는 SelectView x = 8
     const r = selected ? [21.3 + dx, 21.5, 164.3 + dx, 27.5] : [23.3, 18.6, 108.3, 23.6]; // 체력 바(SliderLineHpBgSp / SliderSelectHpBgSp) 바로 위
     const x = W / 2 + ox + r[0] * sc, y = H / 2 - oy - r[3] * sc, w = (r[2] - r[0]) * sc, h = (r[3] - r[1]) * sc;
-    const ap = Math.max(0, Math.min(1, shownAp(u, performance.now()) / 100));
+    const raw = shownAp(u, performance.now()), ap = Math.max(0, Math.min(1, raw / AP_FULL()));
     ctx.save();
     ctx.fillStyle = 'rgba(0,0,0,.7)'; ctx.fillRect(x - 1, y - 1, w + 2, h + 2);
-    ctx.fillStyle = ap >= 1 ? '#ffd166' : '#5ec8f0'; ctx.fillRect(x, y, w * ap, h);
+    ctx.fillStyle = raw >= AP_ACT() ? '#ffd166' : '#5ec8f0'; ctx.fillRect(x, y, w * ap, h);
+    ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.fillRect(x + w * (AP_ACT() / AP_FULL()) - 1, y - 1, 2, h + 2); // 행동 기준 AP 10 표시선
     ctx.restore();
   }
   function drawCreatureInfo(ctx, u, m, pv, selected) {
@@ -850,7 +844,7 @@
     const sc = Math.min(1, (W - 100) / 1700, (H - 420) / 600);
     const ox = pt.x - W / 2, oy = H / 2 - pt.y;
     // 효과 아이콘(UIBuffIcon 35x35, TableBuffIcon: 4열·아래 방향·왼쪽 위 기준·여백 1.25). 7개까지, 넘치면 BuffOverSp 에 남은 수
-    const showSkills = C.sysOn('skillIcons');
+    const showSkills = C.sysOn('buffView2'); // V1.54: 체력 막대 밑 표기도 '버프 보기2' 하나로 바꾼다(끄면 원작처럼 버프 종류 아이콘)
     const list = (u.buffs || []).slice().sort((a, b) => (b.key === BUFF_PRIORITY) - (a.key === BUFF_PRIORITY));
     const groups = showSkills ? buffSources(list) : null;
     const count = groups ? groups.length : list.length, over = count > 7;
@@ -914,57 +908,196 @@
     return s;
   }
 
+  // ---------------------------------------------------------------- V1.45: 번역 길이 대응(예측 팝업)
+  //  모든 글 줄을 같은 규칙으로 맞춘다: 줄바꿈(한중일은 글자 단위, 그 밖은 단어 단위) → 글자 축소(최소 85%) → 그래도 넘치면 말줄임(…▼).
+  //  잘린 줄은 눌러서 그 자리에서 펼친다(한 번에 한 줄만, 다시 누르면 접힘). 손가락 터치 영역은 최소 44px.
+  const FONT = (size, weight) => `${weight || 700} ${size}px "Noto Sans KR", "Malgun Gothic", sans-serif`;
+  const CJK = /[぀-ヿ㐀-鿿豈-﫿＀-￯]/;
+  function wrapAt(ctx, s, maxW) {
+    const toks = String(s).match(/[぀-ヿ㐀-鿿豈-﫿＀-￯][、。，．！？」』）)\]…ー]*|[^\s぀-ヿ㐀-鿿豈-﫿＀-￯]+\s*|\s+/g) || [];
+    const lines = []; let cur = '';
+    const push = () => { if (cur.trim()) lines.push(cur.trimEnd()); cur = ''; };
+    for (let t of toks) {
+      if (!cur && !t.trim()) continue;
+      if (ctx.measureText(cur + t.trimEnd()).width <= maxW) { cur += t; continue; }
+      if (cur) push();
+      if (!t.trim()) continue;
+      while (ctx.measureText(t.trimEnd()).width > maxW && t.length > 1) { // 한 낱말이 한 줄보다 길면 글자 단위로 끊는다
+        let k = t.length; while (k > 1 && ctx.measureText(t.slice(0, k)).width > maxW) k--;
+        lines.push(t.slice(0, k)); t = t.slice(k);
+      }
+      cur = t;
+    }
+    push();
+    return lines.length ? lines : [''];
+  }
+  // {lines, size, cut}: size 에서 시작해 maxLines 안에 들도록 85%까지 줄이고, 그래도 넘치면 마지막 줄을 말줄임. open 이면 전부.
+  function fitBlock(ctx, s, maxW, size, maxLines, open, noTap) {
+    ctx.save();
+    let res = null;
+    for (const k of [1, 0.92, 0.85]) {
+      const sz = Math.round(size * k); ctx.font = FONT(sz);
+      const lines = wrapAt(ctx, s, maxW);
+      if (lines.length <= maxLines) { res = { lines, size: sz, cut: false }; break; }
+      if (k === 0.85) {
+        if (open) res = { lines, size: sz, cut: false, opened: true };
+        else {
+          const keep = lines.slice(0, maxLines); let last = keep[maxLines - 1] + ' ' + lines.slice(maxLines).join(' ');
+          const mark = noTap ? '…' : '… ▼', room = maxW - ctx.measureText(mark).width;
+          while (last.length > 1 && ctx.measureText(last).width > room) last = last.slice(0, -1);
+          keep[maxLines - 1] = last.trimEnd() + mark;
+          res = { lines: keep, size: sz, cut: !noTap, clipped: true };
+        }
+      }
+    }
+    ctx.restore();
+    return res;
+  }
+  const fitText = (ctx, s, maxW, size) => fitBlock(ctx, s, maxW, size, 1, false, true).lines[0];
+  // 가짜 번역(확인용): 글 길이 1.5배, 띄어쓰기 없는 언어 흉내
+  function pseudo(s) {
+    s = String(s == null ? '' : s); if (!s) return s;
+    if (window.PSEUDO_X > 1) { const k = window.PSEUDO_X; let o = s; while (o.length < s.length * k) o += ' ' + s; s = o.slice(0, Math.ceil(s.length * k)); } // V1.46: 화면 옵션은 빼고 콘솔에서만(PSEUDO_X = 1.5, PSEUDO_NOSPACE = true)
+    if (window.PSEUDO_NOSPACE) s = s.replace(/ /g, '');
+    return s;
+  }
+  // V1.40: 효과 줄의 상태 문구(조건·확률). V1.41: 적용·미적용 글자는 빼고 색(회색)으로 구분.
+  function effStatusText(e) {
+    const cond = e.cond ? '조건: ' + e.cond : '';
+    const parts = e.status === 'crit' ? ['치명타 시', cond] : e.status === 'chance' ? [`확률 ${Math.round(e.rate * 100)}%`, cond] : e.status === 'off' ? [e.reason || ''] : [cond];
+    if (e.noSim) parts.push('시뮬 미구현');
+    return { s: parts.filter(Boolean).join(' · '), color: e.status === 'on' ? '#8ce62e' : e.status === 'off' ? '#9aa4ae' : '#ffd86e' };
+  }
   function drawPreviewPanel(ctx, pv, bx, by, placeLeft) {
-    const PW = 400, PAD = 18;
-    const lines = []; // [{type, ...}] 위에서 아래로
-    const sk = pv.skill;
-    const exact = C.optOn('preview', 'exact');
-    const main = pv.main;
-    const rows = [];
-    rows.push({ kind: 'title', name: `${C.skillName(sk.key)}`, ap: `${num(sk.levelTable, 'NeedActionPoint')}${pv.cd ? `  재사용 ${pv.cd}턴` : ''}`, attr: num(sk.levelTable, 'MagicSkillAttrType') });
-    const tname = pv.tt === TT.SELF ? `${C.unitName(pv.actor)} (자신)` : main ? C.unitName(main.unit) : pv.mainTarget ? C.unitName(pv.mainTarget) : (pv.gridPos !== undefined && pv.gridPos !== 255 ? `${pv.gridPos + 1}번 칸` : '');
-    rows.push({ kind: 'target', text: tname });
-    if (pv.summon) rows.push({ kind: 'stat', text: '소환 스킬: 피해 없음' });
+    const PAD = 18, TAB = 42; // TAB: 위에 붙는 '예측' 표시
+    const sk = pv.skill, exact = C.optOn('preview', 'exact'), main = pv.main;
+    const P = pseudo;
+    const pvKey = sk.key + '|' + (pv.mainTarget ? pv.mainTarget.aid : '') + '|' + pv.gridPos; if (SCENE._pvKey !== pvKey) { SCENE._pvKey = pvKey; SCENE.pvOpen = null; } // 대상·스킬이 바뀌면 펼친 줄을 접는다
+    const openId = SCENE.pvOpen || null;
+    // 줄 목록(폭에 상관없는 내용)
+    const src = [];
+    src.push({ kind: 'title', name: P(C.skillName(sk.key)), ap: `${num(sk.levelTable, 'NeedActionPoint')}${pv.cd ? `  ${P('재사용')} ${pv.cd}${P('턴')}` : ''}`, attr: num(sk.levelTable, 'MagicSkillAttrType') });
+    const tname = pv.tt === TT.SELF ? `${C.unitName(pv.actor)} (${P('자신')})` : main ? C.unitName(main.unit) : pv.mainTarget ? C.unitName(pv.mainTarget) : (pv.gridPos !== undefined && pv.gridPos !== 255 ? P(`${pv.gridPos + 1}번 칸`) : '');
+    src.push({ kind: 'target', label: P('대상'), text: P(tname) });
+    if (pv.summon) src.push({ kind: 'stat', text: P('소환 스킬: 피해 없음') });
     else if (pv.rate > 0) {
       if (main) {
-        const dmg = exact ? main.dmgN : main.clientDmg;
-        const left = Math.max(0, main.hp - dmg);
-        rows.push({ kind: 'dmg', value: main.immune ? '무적 방어막' : dmg.toLocaleString() + (dmg >= main.hp && main.hp > 0 ? '  격파' : ''), immune: main.immune, hp: main.hp, maxHp: main.maxHp, left, bar: `${main.hp.toLocaleString()}  →  ${left.toLocaleString()}  (${main.maxHp ? Math.round(left * 100 / main.maxHp) : 0}%)` });
-        rows.push({ kind: 'stat', parts: [['명중 ', '#b8c6d4'], [`${Math.round(main.hit * 100)}%`, main.hit >= 0.9 ? '#8ce62e' : main.hit >= 0.6 ? '#ffc14d' : '#ff6e5a'], ['     치명타 ', '#b8c6d4'], [`${Math.round(main.crit * 100)}%`, main.crit >= 0.5 ? '#8ce62e' : '#ffd86e'], [main.crit > 0 ? ' (1.5배)' : '', '#b8c6d4']] });
+        const dmg = exact ? main.dmgN : main.clientDmg, left = Math.max(0, main.hp - dmg);
+        src.push({ kind: 'dmg', label: P('예상 피해'), value: main.immune ? P('무적 방어막') : dmg.toLocaleString() + (dmg >= main.hp && main.hp > 0 ? '  ' + P('격파') : ''), immune: main.immune, hp: main.hp, maxHp: main.maxHp, left, bar: `${main.hp.toLocaleString()}  →  ${left.toLocaleString()}  (${main.maxHp ? Math.round(left * 100 / main.maxHp) : 0}%)` });
+        src.push({ kind: 'parts', parts: [[P('명중') + ' ', '#b8c6d4'], [`${Math.round(main.hit * 100)}%`, main.hit >= 0.9 ? '#8ce62e' : main.hit >= 0.6 ? '#ffc14d' : '#ff6e5a'], ['     ' + P('치명타') + ' ', '#b8c6d4'], [`${Math.round(main.crit * 100)}%`, main.crit >= 0.5 ? '#8ce62e' : '#ffd86e'], [main.crit > 0 ? ` (1.5${P('배')})` : '', '#b8c6d4']] });
         const others = pv.targets.filter((r) => r !== main && !r.ally && r.dmgN !== undefined);
-        if (others.length) rows.push({ kind: 'others', text: '함께 맞음  ' + others.map((r) => `${C.unitName(r.unit)} ${r.immune ? '무적' : (exact ? r.dmgN : r.clientDmg).toLocaleString()}`).join(' · ') });
-        if (main.protects) rows.push({ kind: 'note', text: `${C.unitName(main.protects)} 대신 맞음(보호)` });
-      } else rows.push({ kind: 'stat', text: '맞는 대상이 없습니다' });
-    } else if (pv.tt !== TT.SELF) rows.push({ kind: 'stat', text: '피해 없음 · 효과만 적용' });
-    for (const n of pv.notes) rows.push({ kind: 'note', text: n });
-    if (pv.effects.length) { rows.push({ kind: 'etitle' }); for (const e of pv.effects.slice(0, 6)) rows.push({ kind: 'effect', e }); }
-    // 높이 계산
-    let h = PAD; const hs = rows.map((r) => (r.kind === 'title' ? 48 : r.kind === 'target' ? 32 : r.kind === 'dmg' ? 76 : r.kind === 'etitle' ? 28 : r.kind === 'effect' ? 42 : 30));
-    h += hs.reduce((a, c) => a + c, 0) + PAD;
-    const x = placeLeft ? bx - 104 - PW - 92 : bx + 104;
-    let y = by - 60; if (y + h > H - 8) y = H - 8 - h; if (y < 8) y = 8;
-    drawSliced(ctx, 'Bg_Dot_3', x, y, PW, h, { color: '#111111', alpha: 0.92 });
+        if (others.length) src.push({ kind: 'others', id: 'others', text: P('함께 맞음') + '  ' + others.map((r) => `${P(C.unitName(r.unit))} ${r.immune ? P('무적') : (exact ? r.dmgN : r.clientDmg).toLocaleString()}`).join(' · ') });
+        if (main.protects) src.push({ kind: 'note', id: 'protect', text: P(`${C.unitName(main.protects)} 대신 맞음(보호)`) });
+      } else src.push({ kind: 'stat', text: P('맞는 대상이 없습니다') });
+    } else if (pv.tt !== TT.SELF) src.push({ kind: 'stat', text: P('피해 없음 · 효과만 적용') });
+    pv.notes.forEach((n, i) => src.push({ kind: 'note', id: 'note' + i, text: P(n) }));
+    const effs = pv.effects;
+    if (effs.length) {
+      src.push({ kind: 'etitle', label: `${SCENE.pvEffOpen ? '▼' : '▶'} ${P('적용 효과')} ${effs.filter((e) => e.status === 'on' || e.status === 'crit' || e.status === 'chance').length}/${effs.length}`, btn: P(SCENE.pvEffOpen ? '접기' : '펼치기') });
+      if (SCENE.pvEffOpen) effs.forEach((e, i) => {
+        const tail = e.turns > 0 ? ` (${e.turns}${P('턴')})` : '';
+        const sn = C.skillName(sk.key) + ' : ', et = e.text.startsWith(sn) ? e.text.slice(sn.length) : e.text; // 같은 스킬 이름 머리말은 생략
+        const st = effStatusText(e);
+        src.push({ kind: 'effect', e, id: 'eff' + i, target: P(e.target), name: P(et) + tail, st: P(st.s), stColor: st.color });
+      });
+    }
+    // 폭에 맞춰 배치: 440 으로 해 보고 잘리는 줄이 있으면 520(화면 안)까지 넓힌다
+    const layout = (PW) => {
+      const inner = PW - PAD * 2; let cut = false;
+      const rows = src.map((r) => {
+        const o = Object.assign({}, r);
+        if (r.kind === 'title') {
+          ctx.save(); ctx.font = FONT(22); o.apW = ctx.measureText(r.ap).width + ctx.measureText('AP').width + 8; ctx.restore();
+          o.blk = fitBlock(ctx, r.name, inner - 46 - o.apW - 12, 26, 1, openId === 'title'); o.id = 'title'; o.h = Math.max(48, 20 + o.blk.lines.length * 30);
+        } else if (r.kind === 'target') {
+          ctx.save(); ctx.font = FONT(22); o.lw = ctx.measureText(r.label + '  ').width; ctx.restore();
+          o.blk = fitBlock(ctx, r.text, inner - o.lw, 22, 2, openId === 'target'); o.id = 'target'; o.h = 8 + o.blk.lines.length * 26;
+        } else if (r.kind === 'dmg') {
+          o.lb = fitBlock(ctx, r.label, 110, 20, 1, false, true); ctx.save(); ctx.font = FONT(20); o.lw = Math.min(110, ctx.measureText(o.lb.lines[0]).width) + 12; ctx.restore();
+          o.vb = fitBlock(ctx, r.value, inner - o.lw, 34, 1, false, true); o.h = 76;
+        } else if (r.kind === 'parts') {
+          ctx.save(); ctx.font = FONT(22); const w = r.parts.reduce((a, [s]) => a + ctx.measureText(s).width, 0); ctx.restore();
+          o.size = Math.max(16, Math.min(22, Math.floor(22 * inner / Math.max(1, w)))); o.h = 30;
+        } else if (r.kind === 'stat') { o.blk = fitBlock(ctx, r.text, inner, 22, 2, openId === 'stat'); o.id = 'stat'; o.h = 6 + o.blk.lines.length * 26; }
+        else if (r.kind === 'others' || r.kind === 'note') { o.blk = fitBlock(ctx, r.text, inner, 17, 2, openId === r.id); o.h = 8 + o.blk.lines.length * 21; }
+        else if (r.kind === 'etitle') { ctx.save(); ctx.font = FONT(17); o.bw = ctx.measureText(r.btn).width + 8; ctx.restore(); o.blk = fitBlock(ctx, r.label, inner - o.bw, 19, 1, false, true); o.h = 30; }
+        else if (r.kind === 'effect') {
+          const tx = r.e.icon ? 50 : 0;
+          ctx.save(); ctx.font = FONT(20); o.tw = ctx.measureText(r.target).width + 8; ctx.restore();
+          o.nb = fitBlock(ctx, r.name, inner - tx - o.tw, 20, 2, openId === r.id + 'n'); o.idN = r.id + 'n';
+          o.sb = r.st ? fitBlock(ctx, r.st, inner - tx, 18, 3, openId === r.id + 's') : { lines: [], size: 18, cut: false }; o.idS = r.id + 's';
+          o.h = Math.max(48, 10 + o.nb.lines.length * 24 + o.sb.lines.length * 22);
+        }
+        if ([o.blk, o.nb, o.sb, o.vb, o.lb].some((b) => b && (b.cut || b.clipped))) cut = true;
+        return o;
+      });
+      return { PW, rows, cut };
+    };
+    let L1 = layout(440);
+    if (L1.cut) { const wide = Math.min(520, W - 16); if (wide > 440) L1 = layout(wide); }
+    const PW = L1.PW; let rows = L1.rows;
+    // 높이 제한: 화면을 넘으면 효과 줄을 뒤에서부터 빼고 '외 n개'
+    const maxH = H - 16 - TAB;
+    let h = PAD * 2 + rows.reduce((a, r) => a + r.h, 0);
+    let hidden = 0;
+    while (h > maxH && rows.some((r) => r.kind === 'effect')) { const i = rows.map((r) => r.kind).lastIndexOf('effect'); h -= rows[i].h; rows.splice(i, 1); hidden++; }
+    if (hidden) { rows.push({ kind: 'more', h: 28, text: `${P('외')} ${hidden}${P('개')}` }); h += 28; }
+    const clampY = (yy) => Math.max(8 + TAB, Math.min(H - 8 - h, yy));
+    let x = placeLeft ? bx - 104 - PW - 92 : bx + 104, y = clampY(by - 60);
+    // V1.44: 범위 스킬 피격 칸(바닥 표시)을 가리지 않는 자리로 옮긴다. 후보 자리 중 화면 안이면서 칸과 겹침이 가장 적은 곳.
+    const rects = SCENE._haRects;
+    if (rects && rects.length) {
+      const minX = Math.min(...rects.map((r) => r.x)), maxX = Math.max(...rects.map((r) => r.x + r.w)), minY = Math.min(...rects.map((r) => r.y)), maxY = Math.max(...rects.map((r) => r.y + r.h));
+      const overlap = (px, py) => rects.reduce((sum, r) => sum + Math.max(0, Math.min(px + PW, r.x + r.w) - Math.max(px, r.x)) * Math.max(0, Math.min(py + h, r.y + r.h) - Math.max(py - TAB, r.y)), 0);
+      const xs = [x, placeLeft ? bx + 104 : bx - 104 - PW - 92, minX - PW - 24, maxX + 24], ys = [y, clampY(minY - h - 16), clampY(maxY + TAB + 16)];
+      let best = null;
+      for (const yy of ys) for (const xx of xs) { if (xx < 8 || xx + PW > W - 8) continue; const o = overlap(xx, yy); if (!best || o < best.o - 1) best = { x: xx, y: yy, o }; }
+      if (best) { x = best.x; y = best.y; }
+    }
+    x = Math.max(8, Math.min(W - 8 - PW, x));
+    hit(x, y - TAB, PW, h + TAB, 'pvPanel', null, 'default'); // 패널 안을 눌러도 대상 선택이 풀리지 않게
+    // '예측' 머리 줄: 팝업 맨 위 전체 폭을 쓰는 표의 첫 줄처럼 붙인다(V1.39)
+    drawSliced(ctx, 'Bg_Dot_3', x, y - TAB, PW, h + TAB, { color: '#111111', alpha: 0.92 });
     drawSliced(ctx, 'Text_Board_RightGradation_1', x, y, PW, h, { color: '#07345a', alpha: 0.75 });
-    drawSliced(ctx, 'Square-frame_2', x, y, PW, h);
+    ctx.fillStyle = '#ffc01c'; ctx.fillRect(x, y - TAB, PW, TAB);
+    ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(x, y - 2, PW, 2);
+    text(ctx, fitText(ctx, P('예 측'), PW - 24, 28), x + PW / 2, y - TAB / 2 + 1, { size: 28, weight: 900, align: 'center', color: '#000', outline: false });
+    drawSliced(ctx, 'Square-frame_2', x, y - TAB, PW, h + TAB);
+    // 잘렸거나 펼친 줄은 눌러서 접고 펼친다(터치 영역 최소 44px)
+    const tapRow = (id, blk, ry, rh) => { if (!blk || !(blk.cut || blk.opened)) return; const th = Math.max(44, rh); hit(x, ry + rh / 2 - th / 2, PW, th, 'pvExpand', id); };
+    const lines = (blk, lx, ly, lh, o) => blk.lines.forEach((ln, i) => text(ctx, ln, lx, ly + i * lh, Object.assign({ size: blk.size }, o)));
     let cy = y + PAD;
-    rows.forEach((r, i) => {
-      const rh = hs[i], lx = x + PAD;
+    for (const r of rows) {
+      const lx = x + PAD, rh = r.h;
       if (r.kind === 'title') {
         const at = sprite(['UI_Battle_Atktype_normal', 'UI_Battle_Atktype_fire', 'UI_Battle_Atktype_ice', 'UI_Battle_Atktype_electric'][r.attr] || 'UI_Battle_Atktype_normal');
         if (at) ctx.drawImage(at, lx, cy, 36, 36);
-        text(ctx, r.name, lx + 46, cy + 18, { size: 26, color: '#ffc01c' });
-        text(ctx, 'AP ', x + PW - PAD - ctx.measureText(r.ap).width - 30, cy + 18, { size: 22, color: '#15e4ff' }); text(ctx, r.ap, x + PW - PAD, cy + 18, { size: 22, align: 'right' });
-        ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.fillRect(lx, cy + 44, PW - PAD * 2, 2);
-      } else if (r.kind === 'target') { text(ctx, '대상  ', lx, cy + 14, { size: 22, color: '#b8c6d4' }); text(ctx, r.text, lx + 60, cy + 14, { size: 22 }); }
+        lines(r.blk, lx + 46, cy + 18, 30, { color: '#ffc01c' });
+        const wAp = text(ctx, r.ap, x + PW - PAD, cy + 18, { size: 22, align: 'right' }); text(ctx, 'AP', x + PW - PAD - wAp - 8, cy + 18, { size: 22, align: 'right', color: '#15e4ff' });
+        ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.fillRect(lx, cy + rh - 4, PW - PAD * 2, 2);
+        tapRow('title', r.blk, cy, rh);
+      } else if (r.kind === 'target') { text(ctx, r.label, lx, cy + 14, { size: 22, color: '#b8c6d4' }); lines(r.blk, lx + r.lw, cy + 14, 26, {}); tapRow('target', r.blk, cy, rh); }
       else if (r.kind === 'dmg') {
-        text(ctx, '예상 피해', lx, cy + 18, { size: 20, color: '#b8c6d4' }); text(ctx, r.value, lx + 100, cy + 16, { size: 34, color: r.immune ? '#b8c6d4' : '#ff735a' });
+        text(ctx, r.lb.lines[0], lx, cy + 18, { size: r.lb.size, color: '#b8c6d4' }); text(ctx, r.vb.lines[0], lx + r.lw, cy + 16, { size: r.vb.size, color: r.immune ? '#b8c6d4' : '#ff735a' });
         if (!r.immune && r.maxHp > 0) { const bw = PW - PAD * 2, bh = 18, byy = cy + 46; ctx.fillStyle = 'rgba(0,0,0,.85)'; ctx.fillRect(lx, byy, bw, bh); ctx.fillStyle = 'rgba(255,82,56,.95)'; ctx.fillRect(lx, byy, bw * Math.min(1, r.hp / r.maxHp), bh); ctx.fillStyle = 'rgb(140,229,0)'; ctx.fillRect(lx, byy, bw * Math.min(1, r.left / r.maxHp), bh); drawSliced(ctx, 'UI_Battle_gauge_outline_base', lx - 1, byy - 1, bw + 2, bh + 2); text(ctx, r.bar, lx + bw / 2, byy + bh / 2, { size: 15, align: 'center' }); }
-      } else if (r.kind === 'stat') { if (r.parts) { let px2 = lx; for (const [s, col] of r.parts) { px2 += text(ctx, s, px2, cy + 14, { size: 22, color: col }); } } else text(ctx, r.text, lx, cy + 14, { size: 22, color: '#b8c6d4' }); }
-      else if (r.kind === 'others' || r.kind === 'note') text(ctx, r.text, lx, cy + 14, { size: 17, color: r.kind === 'note' ? '#ffd86e' : '#b8c6d4' });
-      else if (r.kind === 'etitle') text(ctx, '적용 효과', lx, cy + 14, { size: 19, color: '#b8c6d4' });
-      else if (r.kind === 'effect') { const e = r.e; const ic = e.icon ? sprite(e.icon) : null; if (ic) ctx.drawImage(ic, lx, cy + 2, 36, 36); const tx = lx + (ic ? 46 : 0); const w1 = text(ctx, e.target, tx, cy + 18, { size: 19, color: e.debuff ? '#ff6e5a' : '#8ce62e' }); const tail = [e.rate > 0 && e.rate < 1 ? `확률 ${Math.round(e.rate * 100)}%` : '', e.turns > 0 ? `${e.turns}턴` : ''].filter(Boolean).join(', '); text(ctx, e.text.slice(0, 26) + (tail ? ` (${tail})` : ''), tx + w1 + 10, cy + 18, { size: 17 }); }
+      } else if (r.kind === 'parts') { let px2 = lx; for (const [s, col] of r.parts) px2 += text(ctx, s, px2, cy + 14, { size: r.size, color: col }); }
+      else if (r.kind === 'stat') { lines(r.blk, lx, cy + 14, 26, { color: '#b8c6d4' }); tapRow('stat', r.blk, cy, rh); }
+      else if (r.kind === 'others' || r.kind === 'note') { lines(r.blk, lx, cy + 14, 21, { color: r.kind === 'note' ? '#ffd86e' : '#b8c6d4' }); tapRow(r.id, r.blk, cy, rh); }
+      else if (r.kind === 'more') text(ctx, r.text, lx, cy + 14, { size: 17, color: '#b8c6d4' });
+      else if (r.kind === 'etitle') { text(ctx, r.blk.lines[0], lx, cy + 14, { size: r.blk.size, color: '#b8c6d4' }); text(ctx, r.btn, x + PW - PAD, cy + 14, { size: 17, align: 'right', color: '#15e4ff' }); hit(lx - 4, cy + rh / 2 - 22, PW - PAD * 2 + 8, 44, 'pvEffects'); }
+      else if (r.kind === 'effect') {
+        const e = r.e, off = e.status === 'off'; ctx.save(); if (off) ctx.globalAlpha = 0.45;
+        const ic = e.icon ? sprite(e.icon) : null; if (ic) ctx.drawImage(ic, lx, cy + 2, 40, 40); const tx = lx + (ic ? 50 : 0);
+        text(ctx, r.target, tx, cy + 14, { size: 20, color: e.debuff ? '#ff6e5a' : '#8ce62e' });
+        lines(r.nb, tx + r.tw, cy + 14, 24, {});
+        ctx.restore();
+        lines(r.sb, tx, cy + 14 + r.nb.lines.length * 24, 22, { color: r.stColor });
+        // 한 줄이 잘렸으면 그 줄 전체를 누르는 영역으로(이름·조건 중 잘린 쪽을 연다)
+        const nbOpen = r.nb.cut || r.nb.opened, sbOpen = r.sb.cut || r.sb.opened;
+        if (nbOpen || sbOpen) { const th = Math.max(44, rh); hit(x, cy + rh / 2 - th / 2, PW, th, 'pvExpand', (r.nb.opened ? r.idN : r.sb.opened ? r.idS : nbOpen ? r.idN : r.idS)); }
+      }
       cy += rh;
-    });
+    }
   }
   function drawTopInfo(ctx) {
     const b = C.S.battle; if (!b) return;

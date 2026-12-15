@@ -91,3 +91,6 @@ dump('skills.json', skills)
 dump('buffs.json', buffs)
 dump('loc.json', loc)
 dump('lua.json', lua)
+# 주의(11-23): Assets/LuaAI 는 실제로 실행되지 않는 평문 사본이다. 클라이언트가 읽는 암호화 판으로 덮어쓰려면
+#   node tools/lua_from_client.js <프로젝트 경로>  를 이어서 실행할 것.
+print('다음: node tools/lua_from_client.js ' + PROJ + '  (클라이언트 실제 루아로 data/lua.json 덮어쓰기)')

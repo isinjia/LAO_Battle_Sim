@@ -1,16 +1,13 @@
-// LOSim.battle -- battle loop, renewal AP gauge turn order, waves, win/lose, stall detection.
-// Port of (renewal path, BEFORE_BATTLE_RENEWAL undefined):
-//   BattleManager.StartBattle (wave queue)               BattleManager.BattleStart / AutoCharacter
-//   BattleManager.coBattleAI (one call == one "tick")    BattleManager.CalcNewTurn / PrepareReservedAction
-//   BattleRoundManager.OnGameStart / FirstTurnCalc / coNextRound / OnChangeRound / coEndRound
-//   BattleRoundManager.ApplyCreatureTurnBuffTrigger / ApplyCreatureTurnEndDurations /
-//       ApplyAcquiredCreatureTurnStartBuffTrigger / GetNextActionPointAdvanceTime / ProcessSummonLifeCycle
-//   Creature.DoTurnAction (pre-execution part: wait/move/cooldown/seal/retarget), ResetActionPoint / BeginActionPointCycle
-//   Panel_StageBattle.GetFirstExecutableTurn (who acts; auto mode)
-//   ReserveSkillInfo (Common.cs) delayed skills with their own AP gauge
-//
-// In the renewal a "round" is ONE unit's action (+ its derived actions); OnChangeRound runs after each.
-// Packets/animation/UI waits are replaced by direct calls. EW squad swap after a wipe is NOT simulated (lose).
+// LOSim.battle -- 라운드제(구버전) 전투 진행: 라운드 시작 AP 누적(상한 20), 행동 기준 AP 10, 라운드당 최대 2행동,
+// 반격·협동·지원 공격, 지연 스킬, 웨이브, 승패, 정체 감지.
+// 이식 원본 (BEFORE_BATTLE_RENEWAL 정의 빌드 = 2026-11-02 저장소 되돌림 뒤 r15914 작업 사본):
+//   BattleRoundManager.FirstTurnCalc / OnGameStart / coNextRound / OnChangeRound(ApplyDotBuff) / CheckMovingGrid
+//   BattleManager.BattleStart / AutoCharacter / CalcNewTurn / coBattleAI(ExtraAction: 반격·협동·지원) / GetTogetherAction
+//   BattleManager.OnCounter / CounterBuffCheckErase / RemoveReserveRoundSkill / SetTurnInfo
+//   Creature.GetReserveRound / ApplySkillTurnDelay / DoTurnAction(AP 차감), Enemy.DoTurnAction / Summon.DoTurnAction
+//   BattleState_RoundEnding(라운드 끝 적 전열 당기기)
+// 개편판(AP 100 게이지, 한 유닛 행동 = 한 라운드)은 시뮬레이터 저장소의 이전 커밋에 남아 있다.
+// 패킷·연출·UI 대기는 직접 호출로 바꿨다. 외부 전장의 분대 교체는 흉내내지 않는다(패배 처리).
 (function () {
   const LOSim = (window.LOSim = window.LOSim || {});
   const E = LOSim.E;
@@ -19,10 +16,13 @@
   const TR = E.BUFFEFFECT_TRIGGER_TYPE;
   const BT = E.BUFFEFFECT_TYPE;
   const CT = E.eCreatureType; // NONE 0, CHARACTER 1, MONSTER 2, SUMMON 3
-  const ACTIVE_ROUND = () => C.ACTIVE_ROUND || 100;
+  const ACTIVE_ROUND = () => C.ACTIVE_ROUND || 10;
+  const AP_MAX = () => C.AP_MAX || 20;
   const WAIT = () => C.SKILLKEY_WAIT || 'Wait';
   const MOVE = () => C.SKILLKEY_MOVE || 'Move';
   const f32 = Math.fround;
+  // 시간 환산: 조합 분석(combo-core)은 battle.apTime 을 '기준 턴'(25) 단위로 나눈다. 라운드제에서는 1 라운드 = 25.
+  const ROUND_TIME = 25;
 
   // ------------------------------------------------------------------ small helpers
   const alive = (u) => u && u.hp > 0 && !u.removed;
@@ -40,18 +40,22 @@
     if (LOSim.buffs && LOSim.buffs.has) return LOSim.buffs.has(u, t) || null;
     return null;
   };
-  // B.turnSpeedMul: 실험 시스템 'AP 회복 속도 2배'가 정하는 배율(기본 1). 모든 전투원과 예약 공격의 행동력 회복 속도에 곱한다 (2026-10-31)
+  const buffList = (u, name) => (BT[name] !== undefined && LOSim.buffs && LOSim.buffs.list ? LOSim.buffs.list(u, BT[name]) : []);
   B.turnSpeedMul = B.turnSpeedMul || 1;
-  const turnSpeed = (u) => {
+  const turnSpeed = (u) => { // Creature.GetTurnSpeed (1 미만이면 1)
     const mul = B.turnSpeedMul > 0 ? B.turnSpeedMul : 1;
     if (LOSim.stats && LOSim.stats.getTurnSpeed) return (+LOSim.stats.getTurnSpeed(u) || 0) * mul;
     const a = u.attr && u.attr[E.VALUE_TYPE.ABS];
-    return ((a && a[E.ACTOR_ATTR_TYPE.TURNSPEED]) || 0) * mul;
+    const v = (a && a[E.ACTOR_ATTR_TYPE.TURNSPEED]) || 0;
+    return (v < 1 ? 1 : v) * mul;
   };
   const recalc = (b, u) => { if (LOSim.stats && LOSim.stats.recalc) LOSim.stats.recalc(u, b); };
+  const updateBuff = (b, u) => { if (LOSim.buffs && LOSim.buffs.updateBuff) LOSim.buffs.updateBuff(b, u); };
   const fire = (b, trig, ctx) => { if (LOSim.buffs && LOSim.buffs.trigger) LOSim.buffs.trigger(b, trig, ctx || {}); };
   const log = (b, t, d) => { if (LOSim.log) LOSim.log(b, t, d); };
+  const bump = (b, k) => { b.counters = b.counters || {}; b.counters[k] = (b.counters[k] || 0) + 1; };
   const uref = (u) => (u ? { aid: u.aid, key: u.key, name: u.name, team: u.team, gridPos: u.gridPos } : null);
+  const getCreature = (b, aid) => b.units.find((u) => u.aid === aid && !u.removed) || null;
 
   function initUnitBattleState(u) {
     u._bsInit = true;
@@ -60,89 +64,70 @@
     u.turnInfo = null;
     u.turnPos = f32(u.turnPos || 0);
     u.flags = u.flags || {};
-    u.flags.apTracking = false; u.flags.apCarry = 0;
-    u.flags.waitHealCount = 0; u.flags.waitApExhausted = false;
     for (const s of u.skills || []) { s.cooldownLeft = 0; s._skipCdDec = false; }
   }
 
-  // ------------------------------------------------------------------ AP helpers (Creature.cs renewal)
-  // shared with buffs.js: STAGE_AP_VALUE/SHIFT write unit.turnPos and, while unit.flags.apTracking, unit.flags.apCarry
-  // apCost: 이번 턴의 자기 행동(이동·스킬)이 소모한 AP 합(실험 시스템 '이동 시 AP 20 소모 후 행동'). apReturnBase = 100 - apCost.
-  function beginActionPointCycle(u) { if (u.flags.apTracking) return; u.flags.apTracking = true; u.flags.apCarry = 0; u.flags.apReturnBase = 0; u.flags.apCost = 0; }
-  function cancelActionPointCycle(u) { u.flags.apTracking = false; u.flags.apCarry = 0; u.flags.apReturnBase = 0; u.flags.apCost = 0; u.flags.waitApExhausted = false; }
-  const WAIT_AP_COST = 50; // 대기 소모 AP(트랙 단위). 소모 AP 5. '대기 시 회복'이 켜져 있어도 같다(V1.31: 전부 소모 규칙 제거)
-  B.WAIT_AP_COST = WAIT_AP_COST;
-  const moveApCostOn = (b) => !!(b && b.hooks && b.hooks.moveApCost && b.hooks.moveApCost());
-  const actAfterMoveOn = (b) => !!(b && b.hooks && ((b.hooks.actAfterMove && b.hooks.actAfterMove()) || moveApCostOn(b)));
-  function addApCost(u, cost) { u.flags.apCost = Math.min(ACTIVE_ROUND(), (u.flags.apCost || 0) + cost); u.flags.apReturnBase = Math.max(0, ACTIVE_ROUND() - u.flags.apCost); }
-  function resetActionPoint(u, b) {
-    const experiment = (b && b.hooks && b.hooks.skillApReturn && b.hooks.skillApReturn()) || moveApCostOn(b);
-    const base = experiment ? (u.flags.apReturnBase || 0) : 0;
-    u.turnPos = u.flags.apTracking && !u.flags.waitApExhausted ? f32(Math.min(ACTIVE_ROUND(), Math.max(0, base + (u.flags.apCarry || 0)))) : 0;
-    cancelActionPointCycle(u);
-  }
-  // For buffs.js: STAGE_AP_VALUE / STAGE_AP_SHIFT must go through these so AP gained during the owner's cycle is kept.
-  B.addAP = function (u, v) {
-    u.turnPos = f32(Math.min(ACTIVE_ROUND(), Math.max(0, u.turnPos + v)));
-    if (u.flags.apTracking) u.flags.apCarry = Math.min(ACTIVE_ROUND(), Math.max(0, (u.flags.apCarry || 0) + v));
-  };
-  B.setAP = function (u, v) {
-    u.turnPos = f32(Math.min(ACTIVE_ROUND(), Math.max(0, v)));
-    if (u.flags.apTracking) u.flags.apCarry = u.turnPos;
-  };
-  B.resetActionPoint = resetActionPoint;
+  // ------------------------------------------------------------------ AP (라운드제)
+  // 버프·외부 도구 호환용. 라운드제에는 AP 추적 주기가 없다.
+  B.addAP = function (u, v) { u.turnPos = f32(u.turnPos + v); if (u.turnPos < 0) u.turnPos = 0; };
+  B.setAP = function (u, v) { u.turnPos = f32(v); };
+  B.resetActionPoint = function () {};
+  B.WAIT_AP_COST = C.TURN_POINT_WAIT || 1;
+  B.gaugeSeconds = () => 0;
+  // Creature.ApplySkillTurnDelay: AP 가 부족하면 0, 아니면 차감
+  function applySkillTurnDelay(u, d) { u.turnPos = u.turnPos < d ? 0 : f32(u.turnPos - d); }
+  B.applySkillTurnDelay = applySkillTurnDelay;
 
-  // ------------------------------------------------------------------ cooldowns (Skill.cs renewal)
-  function startCooldown(s, b) {
-    if (LOSim.combat && LOSim.combat.startCooldown) { LOSim.combat.startCooldown(s, b); return; }
-    const cd = Math.max(0, LOSim.num(s.levelTable, 'CooldownTurn'));
-    s.cooldownLeft = cd; s._skipCdDec = cd > 0;
-  }
-  function onOwnerTurnEnded(u) { // CreatureSkill.OnOwnerTurnEnded
-    if (LOSim.combat && LOSim.combat.tickCooldowns) { LOSim.combat.tickCooldowns(u); return; }
-    for (const s of u.skills || []) {
-      if (s._skipCdDec) { s._skipCdDec = false; continue; }
-      if (s.cooldownLeft > 0) s.cooldownLeft--;
+  // Creature.GetReserveRound
+  function getReserveRound(u, currRound, ap, forceNextRound) {
+    let nRound = currRound, isChangeRound = false, addRound = 0;
+    if (ap < ACTIVE_ROUND()) { addRound = 1; isChangeRound = true; }
+    let nCount = 0;
+    while (ap < ACTIVE_ROUND()) {
+      ap += turnSpeed(u);
+      if (ap < ACTIVE_ROUND()) { addRound++; isChangeRound = true; }
+      if (nCount > 100) { addRound = 0; break; }
+      nCount++;
     }
+    nRound += addRound;
+    if (forceNextRound && !isChangeRound) nRound += 1;
+    const stop = buffList(u, 'STAGE_AP_STOP')[0];
+    if (stop) return currRound + (stop.left | 0);
+    return nRound;
   }
-  function resetWaveSkillCooldowns(b) {
-    if (LOSim.combat && LOSim.combat.resetCooldowns) { for (const u of b.units) LOSim.combat.resetCooldowns(u); return; }
-    for (const u of b.units) for (const s of u.skills || []) { s.cooldownLeft = 0; s._skipCdDec = false; } }
+  B.getReserveRound = getReserveRound;
+
+  // ------------------------------------------------------------------ cooldowns: 라운드제에는 없다
+  function resetWaveSkillCooldowns(b) { for (const u of b.units) for (const s of u.skills || []) { s.cooldownLeft = 0; s._skipCdDec = false; } }
 
   // ------------------------------------------------------------------ delayed (reserve) skills -- ReserveSkillInfo
-  // combat.js calls this when a skill with Table_Skill.DelaySkillKeyString/DelaySkillRound is used (Creature.cs ~6595).
+  // combat.js 가 지연 스킬 사용 시 battle.reserveSkills 에 {owner, ownerAid, skillKey, targetRound, targetGridPos, targetUnit, distance, assist} 를 넣는다.
   B.addReserveSkill = function (b, owner, o) {
-    const dcc = Math.max(0, o.chargeCount | 0);
-    const r = {
-      owner, aid: owner.aid, ownerAid: owner.aid, skillKey: o.skillKey, targetGridPos: o.targetGridPos === undefined ? 255 : o.targetGridPos,
+    const r = { owner, aid: owner.aid, ownerAid: owner.aid, skillKey: o.skillKey, targetGridPos: o.targetGridPos === undefined ? 255 : o.targetGridPos,
       targetAid: o.targetAid || 0, distance: o.distance, delayType: o.delayType || 0, turnInfo: o.turnInfo || null,
-      delayChargeCount: dcc, recoverySpeed: dcc > 0 ? turnSpeed(owner) / dcc : 0,
-      actionPoint: 0, previousActionPoint: 0, isTurnEndReady: false,
-    };
+      targetRound: o.targetRound !== undefined ? o.targetRound : b.round + (o.chargeCount | 0) };
     b.reserveSkills.push(r);
-    log(b, 'reserveSkill', { unit: owner.key, skill: r.skillKey, charge: dcc });
+    log(b, 'reserveSkill', { unit: owner.key, skill: r.skillKey, targetRound: r.targetRound });
     return r;
   };
   B.getReserveRoundSkillList = (b) => b.reserveSkills;
-  // reserve records are created by combat.js (doAttackTarget delay branch) or B.addReserveSkill; same shape
   const rAid = (r) => (r.aid !== undefined ? r.aid : r.ownerAid !== undefined ? r.ownerAid : r.owner && r.owner.aid);
   const rTargetAid = (r) => r.targetAid || (r.targetUnit && r.targetUnit.aid) || 0;
-  const isReady = (r) => (r.delayChargeCount === 0 ? !!r.isTurnEndReady : r.actionPoint >= ACTIVE_ROUND()); // ReserveSkillInfo.IsReady
-  B.isReserveReady = isReady;
-  const reserveTurn = (b, r) => ({ aid: rAid(r), index: 1, isReserve: 1, reserve: r, reserveRound: b.round, preTurnPos: r.previousActionPoint || 0, turnPos: r.actionPoint, creature: r.owner });
+  B.isReserveReady = () => true;
+  // BattleManager.RemoveCreature(3223): 죽어 목록에서 빠진 유닛의 지연 스킬은 함께 지운다.
+  function purgeDeadReserves(b) {
+    if (b.reserveSkills.length) b.reserveSkills = b.reserveSkills.filter((r) => r.owner && !r.owner.removed && r.owner.hp > 0);
+  }
 
-  // ------------------------------------------------------------------ turn list sort (identical comparator in 3 places in C#)
-  function turnCompare(b) {
+  // ------------------------------------------------------------------ turn list sort (BattleRoundManager / CalcNewTurn 공통 비교자)
+  function turnCompare() {
     return (x, y) => {
       if (x.reserveRound < y.reserveRound) return -1;
       if (x.reserveRound > y.reserveRound) return 1;
       if (x.turnPos > y.turnPos) return -1;
       if (x.turnPos < y.turnPos) return 1;
-      if (x.aid === y.aid) {
-        const r = (y.isReserve | 0) - (x.isReserve | 0);
-        return r !== 0 ? r : (x.index | 0) - (y.index | 0);
-      }
       const A = x.creature, Bc = y.creature;
+      if (!A || !Bc) return 0;
       if (ctype(A) > ctype(Bc)) return 1;
       if (ctype(A) < ctype(Bc)) return -1;
       const sa = turnSpeed(A), sb = turnSpeed(Bc);
@@ -154,59 +139,14 @@
     };
   }
 
-  // GetNextActionPointAdvanceTime
-  // 전투 시계(실험 '버프 지속 시간화'): AP 게이지가 차는 동안만 흐른다. 라운드 전진 시간 t 를 게이지 연출 길이(0.15~2초, 배속 무관)로 환산한다.
-  //  행동 연출·입력 대기 중에는 흐르지 않으므로 이 값의 누적이 곧 전투 시간이다. 누가 이미 100이면(경주 생략) 0.
-  const gaugeSeconds = (t) => (t > 0 ? Math.min(2, Math.max(0.15, t * 0.2)) : 0);
-  function advanceClock(b, t) {
-    const sec = gaugeSeconds(t);
-    b.s.apAdvanceSec = sec; b.clock = (b.clock || 0) + sec;
-    if (b.hooks && b.hooks.realTimeBuffs && b.hooks.realTimeBuffs() && LOSim.buffs && LOSim.buffs.tickTime) LOSim.buffs.tickTime(b, sec);
-  }
-  B.gaugeSeconds = gaugeSeconds;
-  function nextAPAdvanceTime(b, list) {
-    let t = Infinity;
-    for (const u of list) {
-      if (!u || u.hp <= 0 || has(u, 'STAGE_AP_STOP')) continue;
-      const sp = turnSpeed(u);
-      if (sp <= 0) continue;
-      t = Math.min(t, Math.max(0, ACTIVE_ROUND() - u.turnPos) / sp);
+  // BattleManager.SetTurnInfo: 목록 순서대로 TurnInfo 를 덮어쓴다(마지막 항목이 남음). 지연 스킬 항목은 AP 를 바꾸지 않는다.
+  function setTurnInfo(b, turns) {
+    for (const t of turns) {
+      const u = t.isReserve ? getCreature(b, t.aid) : t.creature;
+      if (!u) continue;
+      u.turnInfo = { reserveRound: t.reserveRound, turnPos: t.turnPos, isReserve: t.isReserve ? 1 : 0 };
+      if (!t.isReserve) { u.turnPos = f32(t.turnPos); u.preTurnPos = f32(t.preTurnPos); }
     }
-    for (const r of b.reserveSkills) {
-      if (!r.owner || !alive(r.owner) || r.delayChargeCount === 0 || r.recoverySpeed <= 0) continue;
-      t = Math.min(t, Math.max(0, ACTIVE_ROUND() - r.actionPoint) / r.recoverySpeed);
-    }
-    return t === Infinity ? 0 : t;
-  }
-
-  // ------------------------------------------------------------------ buff trigger points
-  // TURN_START_* / TURN_END_* relation triggers (ApplyCreatureTurnBuffTrigger)
-  function creatureTurnTrigger(b, owner, isStart) {
-    if (isStart) { b.totalTurnCount++; b.selfTurnCounts.set(owner, (b.selfTurnCounts.get(owner) || 0) + 1); }
-    if (isStart && LOSim.buffs && LOSim.buffs.onTurnStart) { LOSim.buffs.onTurnStart(b, owner); return; }
-    if (!isStart && LOSim.buffs && LOSim.buffs.onTurnEnd) return; // buffs.onTurnEnd fires TURN_END_* itself (creatureTurnEndDurations)
-    const isPlayerTeam = (u) => u.team === 1;
-    for (const bo of live(b)) {
-      let rel;
-      if (bo === owner) rel = isStart ? TR.TURN_START_SELF : TR.TURN_END_SELF;
-      else if (isPlayerTeam(bo) === isPlayerTeam(owner)) rel = isStart ? TR.TURN_START_ALLY : TR.TURN_END_ALLY;
-      else rel = isStart ? TR.TURN_START_ENEMY : TR.TURN_END_ENEMY;
-      fire(b, rel, { owner: bo, unit: bo, turnOwner: owner });
-      if (bo === owner) fire(b, isStart ? TR.TURN_START_ALLY : TR.TURN_END_ALLY, { owner: bo, unit: bo, turnOwner: owner });
-      fire(b, isStart ? TR.TURN_START_ALL : TR.TURN_END_ALL, { owner: bo, unit: bo, turnOwner: owner });
-    }
-    for (const u of live(b)) recalc(b, u);
-  }
-  // ApplyCreatureTurnEndDurations
-  function creatureTurnEndDurations(b, owner) {
-    onOwnerTurnEnded(owner); // CreatureSkill.OnOwnerTurnEnded (cooldowns) -- also for a dead owner
-    if (LOSim.buffs && LOSim.buffs.onTurnEnd) { LOSim.buffs.onTurnEnd(b, owner); return; } // TURN_END_* + DOT + ticks
-    if (!alive(owner)) return;
-    recalc(b, owner);
-  }
-  function roundStartBuffs(b) { // ApplyRoundStartBuffs (+ ApplyPriorityAnomalyBuffs before it)
-    if (LOSim.buffs && LOSim.buffs.onRoundStart) LOSim.buffs.onRoundStart(b);
-    else for (const u of live(b)) fire(b, TR.ROUND_START, { owner: u, unit: u });
   }
 
   // ------------------------------------------------------------------ wave data (StartBattle)
@@ -329,10 +269,12 @@
       const mo = { gridPos: sp.gridPos, wave: b.waveIndex, isIW: b.mode === 'iw' };
       if (sp.grade !== undefined) mo.grade = sp.grade; // customWaves only (stage spawns never carry grade)
       const m = LOSim.stats.buildMonster(sp.key, sp.level, mo);
-      if (sp.hpMul || sp.ability) applySpawnOverrides(b, m, sp); // customWaves only
+      const gmul = b.setup && b.setup.options && +b.setup.options.enemyHpMul; // 덱 마법사 보정: 모든 적 체력 배율(실제 공략 기록으로 찾은 스테이지별 값)
+      if (sp.hpMul || sp.ability || (gmul && gmul !== 1)) applySpawnOverrides(b, m, gmul && gmul !== 1 ? Object.assign({}, sp, { hpMul: (+sp.hpMul || 1) * gmul }) : sp); // customWaves·보정만
       if (sp.inert) m.inert = true;
       m.team = 0; m.type = m.type || 'MONSTER'; m.gridPos = sp.gridPos;
       if (!m.aiKey) m.aiKey = LOSim.str(m.table, 'AIKeyString');
+      if (b.mode === 'iw' && LOSim.T('Table_MonsterIW', sp.key) && b.stage) iwBossInit(b, m);
       initUnitBattleState(m);
       b.units.push(m); b.allUnits.push(m);
     }
@@ -340,6 +282,35 @@
     lastActionTurnInit(b);
     resetWaveSkillCooldowns(b);
     onGameStart(b);
+  }
+
+  // 총력전(InfiniteWarBattleManager): 보스 체력은 단계 표의 IW_MaxHP(서버 값), 형태는 Table_PhaseIW 의
+  // Monster_Phase_n / NeedDamage_Phase_n 목록(서버 IWMonsterPhaseInfoList). 라운드가 끝날 때 누적 피해로 형태를 넘긴다.
+  function iwBossInit(b, m) {
+    const mx = LOSim.num(b.stage, 'IW_MaxHP', 0);
+    if (mx > 0) m.maxHp = m.hp = mx;
+    const ph = LOSim.T('Table_PhaseIW', LOSim.str(b.stage, 'PhaseIWInfo'));
+    const list = [];
+    if (ph) for (let i = 1; i <= 5; i++) { const k = LOSim.str(ph, 'Monster_Phase_' + i); if (!k) break; list.push({ key: k, need: LOSim.num(ph, 'NeedDamage_Phase_' + i, 0) }); }
+    b.iw = { boss: m, maxHp: m.maxHp, phases: list, phase: 0, phaseLog: [] };
+    if (list.length && list[0].key !== m.key && LOSim.stats.setIWForm) LOSim.stats.setIWForm(m, list[0].key);
+  }
+  // InfiniteWarBattleManager.BossPhaseCheck (InfiniteBattleState_RoundEnding 끝에서 부름)
+  function iwPhaseCheck(b) {
+    const w = b.iw; if (!w || !w.phases.length) return;
+    const boss = w.boss; let idx = w.phase;
+    if (idx >= w.phases.length - 1 || boss.hp <= 0) return;
+    const dealt = w.maxHp - boss.hp;
+    for (let i = 0; i < w.phases.length; i++) {
+      if (idx > i) continue;
+      if (w.phases[i].need < 0) { idx = i; break; }
+      if (dealt > w.phases[i].need) idx++; else break;
+    }
+    if (idx > w.phase && w.phases[idx]) {
+      LOSim.stats.setIWForm(boss, w.phases[idx].key);
+      w.phase = idx; w.phaseLog.push({ round: b.totalRounds, phase: idx + 1, key: boss.key });
+      log(b, 'iwPhase', { phase: idx + 1, key: boss.key, dealt });
+    }
   }
 
   function applySpawnOverrides(b, m, sp) {
@@ -352,121 +323,141 @@
     m.maxHp = m.hp = Math.trunc(m.attr[E.VALUE_TYPE.ABS][E.ACTOR_ATTR_TYPE.HP]);
   }
 
-  function sortUnits(b) { // coNextRound ListCreature sort: CreatureType then LineSpot
-    b.units.sort((x, y) => (ctype(x) - ctype(y)) || (x.gridPos < y.gridPos ? -1 : 1));
+
+  // ------------------------------------------------------------------ wave start / round flow (라운드제)
+  function lastActionTurnInit(b) { // BattleManager.LastActionTurnInit + 파생 행동 상태 초기화
+    const s = b.s;
+    s.lastActionTurn = null; s.lastSpecial = null; s.togetherQueue = [];
+    s.doubleActionTurn = null; s.doubleActionSel = null; s.pendingTurn = null; s.confirmed = null;
   }
 
-  // BattleRoundManager.OnGameStart
+  // BattleRoundManager.OnGameStart (BEFORE_BATTLE_RENEWAL)
   function onGameStart(b) {
     b.totalTurnCount = 0; b.selfTurnCounts = new Map();
     if (monsters(b).length === 0) { endRound(b); return; }
     for (const u of b.units) u.turnPos = 0;
-    // Thetis hack: move Char_BR_Thetis_N to the end of ListCreature before passive application
+    // Thetis hack: Char_BR_Thetis_N 을 ListCreature 끝으로 (패시브 적용 순서)
     const ti = b.units.findIndex((u) => u.key === 'Char_BR_Thetis_N');
     if (ti >= 0 && ti < b.units.length - 1) { const t = b.units[ti]; b.units[ti] = b.units[b.units.length - 1]; b.units[b.units.length - 1] = t; }
     if (LOSim.buffs && LOSim.buffs.onWaveStart) {
-      // anomaly + ALWAYS, COMBAT_START, GRID_NO, FRIENDLY, ENEMY (applyEquipAndPassives per unit) + ROUND_START
+      // anomaly + ALWAYS, COMBAT_START, GRID_NO, FRIENDLY, ENEMY + ROUND_START + LastBuffCheck(구버전) + UpdateBuff
       LOSim.buffs.onWaveStart(b);
     } else {
-      for (const u of live(b)) {
-        if (LOSim.buffs && LOSim.buffs.applyEquipAndPassives) LOSim.buffs.applyEquipAndPassives(b, u);
-        else for (const t of [TR.ALWAYS, TR.COMBAT_START, TR.GRID_NO, TR.FRIENDLY, TR.ENEMY]) fire(b, t, { owner: u });
+      for (const u of live(b)) for (const t of [TR.ALWAYS, TR.COMBAT_START, TR.GRID_NO, TR.FRIENDLY, TR.ENEMY]) fire(b, t, { owner: u });
+      for (const u of live(b)) fire(b, TR.ROUND_START, { owner: u, unit: u });
+    }
+    // FirstTurnCalc (BEFORE_BATTLE_RENEWAL): AP 를 라운드마다 속도만큼(상한 20) 더해 누군가 행동 가능한 라운드를 찾는다.
+    let round = 0;
+    const list = b.units.filter((u) => !u.removed);
+    round++; b.totalRounds++;
+    const turns = [];
+    for (const u of list) {
+      recalc(b, u); updateBuff(b, u);
+      const pre = u.turnPos;
+      const tp = Math.min(AP_MAX(), pre + turnSpeed(u));
+      turns.push({ aid: u.aid, creature: u, index: 1, isReserve: 0, preTurnPos: pre, turnPos: tp, keyStr: '', reserveRound: getReserveRound(u, round, tp, false) });
+    }
+    let guard = 0;
+    while (true) {
+      if (turns.find((t) => t.reserveRound === round)) {
+        for (const t of turns) { t.reserveRound++; t.reserveRound -= round; }
+        break;
       }
-      roundStartBuffs(b);
+      if (++guard > 200) { finish(b, 'stuck', 'FirstTurnCalc: 200 라운드 안에 행동 가능한 유닛이 없음'); return; }
+      round++; b.totalRounds++;
+      for (const t of turns) {
+        t.preTurnPos = t.turnPos;
+        t.turnPos = Math.min(AP_MAX(), t.preTurnPos + turnSpeed(t.creature));
+        t.reserveRound = getReserveRound(t.creature, round, t.turnPos, false);
+      }
     }
-    // FirstTurnCalc (renewal)
-    b.round = 1; b.totalRounds++;
-    for (const u of b.units) recalc(b, u);
-    const list = live(b);
-    const t = nextAPAdvanceTime(b, list);
-    const turns = list.map((u) => ({
-      aid: u.aid, creature: u, index: 1, isReserve: 0, preTurnPos: u.turnPos, reserveRound: b.round,
-      turnPos: has(u, 'STAGE_AP_STOP') ? u.turnPos : Math.min(ACTIVE_ROUND(), u.turnPos + turnSpeed(u) * t),
-    }));
-    turns.sort(turnCompare(b));
-    b.s.apAdvance = t; b.apTime += t;
-    advanceClock(b, t);
-    acquireTurnStart(b, turns);
-    roundStarted(b, turns);
-  }
-
-  // ApplyAcquiredCreatureTurnStartBuffTrigger
-  function acquireTurnStart(b, turns) {
-    b.s.acquired = null;
-    for (const tn of turns) if (!tn.isReserve) {
-      const u = tn.creature; cancelActionPointCycle(u);
-      u.turnInfo = { reserveRound: tn.reserveRound, turnPos: tn.turnPos, isReserve: 0 };
-      u.turnPos = f32(tn.turnPos); u.preTurnPos = f32(tn.preTurnPos);
-      u.flags.reserveDistance = undefined;
-    }
-    for (const tn of turns) {
-      if (tn.isReserve && isReady(tn.reserve)) break;
-      if (tn.isReserve || tn.reserveRound !== b.round || tn.turnPos < ACTIVE_ROUND()) continue;
-      const o = tn.creature;
-      if (!alive(o) || has(o, 'STAGE_AP_STOP')) continue;
-      beginActionPointCycle(o);
-      const apBefore = o.turnPos;
-      creatureTurnTrigger(b, o, true);
-      b.s.acquired = { unit: o, apBefore, apAfter: o.turnPos };
-      break;
-    }
-    for (const tn of turns) if (!tn.isReserve) tn.turnPos = tn.creature.turnPos;
-  }
-
-  // Panel_StageBattle.GetFirstExecutableTurn
-  function firstExecutableTurn(b, turns) {
-    for (const tn of turns) {
-      const a = tn.creature;
-      if (!a || !alive(a)) continue;
-      if (tn.isReserve) { if (!isReady(tn.reserve)) continue; }
-      else if (tn.turnPos < ACTIVE_ROUND() || has(a, 'STAGE_AP_STOP')) continue;
-      return tn;
-    }
-    return null;
-  }
-
-  // RoundStarted -> AP presentation -> auto start (Panel_StageBattle) -> BattleManager.BattleStart
-  function roundStarted(b, turns) {
+    b.round = 1;
+    b.waveRound = 1;
+    b.apTime += ROUND_TIME * round;
+    turns.sort(turnCompare());
+    setTurnInfo(b, turns);
     b.s.turnList = turns;
-    b.s.actionsThisRound = 0;
-    const first = firstExecutableTurn(b, turns);
-    if (!first) {
-      // _currentRoundActor == null -> TryStartCurrentRoundAction returns forever: the client freezes here.
-      const l = live(b);
-      const stopped = l.filter((u) => has(u, 'STAGE_AP_STOP')).length;
-      const zero = l.filter((u) => turnSpeed(u) <= 0).length;
-      const why = stopped === l.length ? 'all units have STAGE_AP_STOP'
-        : (b.s.apAdvance === 0 ? 'AP cannot advance (every unit is AP_STOP or has TurnSpeed<=0; ' + zero + ' with speed<=0, ' + stopped + ' AP_STOP)'
-          : 'no executable turn after AP advance (max AP ' + Math.max(...l.map((u) => u.turnPos)) + ')' +
-            (b.s.acquired && b.s.acquired.apAfter < ACTIVE_ROUND() ? '; turn acquirer ' + b.s.acquired.unit.key + ' lost AP during TURN_START (' + b.s.acquired.apBefore + ' -> ' + b.s.acquired.apAfter + ')' : ''));
-      finish(b, 'stuck', 'no unit can act at round ' + b.round + ' (wave ' + (b.waveIndex + 1) + '): ' + why);
-      return;
-    }
-    battleStart(b, first);
+    for (const u of live(b)) recalc(b, u);
+    battleStart(b);
   }
 
-  // BattleManager.BattleStart (auto)
-  function battleStart(b, confirmed) {
+  // BattleManager.BattleStart (자동 전투): 몹·소환물은 AI, 아군은 AP 10 이상이면 AutoCharacter(라운드당 최대 2개 예약)
+  function battleStart(b) {
     const s = b.s;
-    s.confirmed = confirmed;
+    if (b.hooks && b.hooks.roundStart) b.hooks.roundStart(b); // 화면(시뮬레이터)이 라운드 시작 상태를 기록할 수 있게
     s.lastActionTurn = null; s.doubleActionTurn = null; s.doubleActionSel = null;
-    for (const u of live(b)) {
+    s.actionsThisRound = 0;
+    b.turnCount = 0;
+    for (const u of b.units) {
+      if (u.removed) continue;
       u.reserveSkillList.length = 0;
       u.lastSkillInfo = null;
-      if (isMob(u) || isSum(u)) { if (LOSim.ai && LOSim.ai.runAI && !u.inert) LOSim.ai.runAI(b, u); } // inert: customWaves dummy
-      else if (isPC(u) && u.turnPos >= ACTIVE_ROUND() && !has(u, 'STAGE_AP_STOP')) {
-        if (LOSim.ai && LOSim.ai.autoCharacter) LOSim.ai.autoCharacter(b, u);
+      if (isMob(u) || isSum(u)) { if (LOSim.ai && LOSim.ai.runAI && !u.inert && alive(u)) LOSim.ai.runAI(b, u); }
+      else if (isPC(u) && alive(u) && u.turnPos >= ACTIVE_ROUND() && !has(u, 'STAGE_AP_STOP')) {
+        if (b.hooks && b.hooks.selectRound) b.hooks.selectRound(b, u); // 수동/탐색 AI 가 라운드 행동을 직접 예약할 수 있다
+        if (b.manualPCs) continue; // 수동 조작: 아래 roundInput 단계에서 사람이 고른다
+        const max = LOSim.ai && LOSim.ai.roundAttackCountMax ? LOSim.ai.roundAttackCountMax(u) : 2;
+        if (u.reserveSkillList.length < max && LOSim.ai && LOSim.ai.autoCharacter) LOSim.ai.autoCharacter(b, u);
       }
     }
-    // optional UI hook (sandbox): pause right before the confirmed actor acts so the page can show a preview or take
-    // a manual selection. Without b.hooks the flow is unchanged. Resume with B.resume(b).
-    if (b.hooks && b.hooks.beforeAction && b.hooks.beforeAction(b, confirmed)) { s.phase = 'input'; return; }
+    // 수동 조작: 행동할 수 있는 아군이 있으면 입력 대기(C2S_SKILL_SELECT_COMPLETE 를 기다리는 것과 같은 자리)
+    if (b.manualPCs) {
+      const need = b.units.filter((u) => isPC(u) && alive(u) && u.turnPos >= ACTIVE_ROUND() && !has(u, 'STAGE_AP_STOP'));
+      if (need.length) { s.roundInput = need; s.phase = 'roundInput'; return; }
+    }
     s.phase = 'ai';
   }
+  // 수동 조작 제출: picks = { aid: [{skillKey, targetAid, targetGridPos}, ...] } (라운드당 최대 2개, 순서대로 실행)
+  //   autoFill 이 true 면 고르지 않은 아군은 자동 전투 AI 로 채운다.
+  B.submitRound = function (b, picks, autoFill) {
+    if (b.s.phase !== 'roundInput') return false;
+    for (const u of b.s.roundInput || []) {
+      const list = (picks && picks[u.aid]) || [];
+      const max = LOSim.ai && LOSim.ai.roundAttackCountMax ? LOSim.ai.roundAttackCountMax(u) : 2;
+      for (const p of list.slice(0, max)) u.reserveSkillList.push({ aid: u.aid, skillKey: p.skillKey, targetAid: p.targetAid || 0, targetGridPos: p.targetGridPos === undefined ? 255 : p.targetGridPos });
+      if (autoFill && u.reserveSkillList.length < max && LOSim.ai && LOSim.ai.autoCharacter) LOSim.ai.autoCharacter(b, u);
+      if (!u.reserveSkillList.length) u.reserveSkillList.push({ aid: u.aid, skillKey: WAIT(), targetAid: 0, targetGridPos: 255 });
+    }
+    b.s.roundInput = null; b.s.phase = 'ai';
+    return true;
+  };
+  // 행동별 소모 AP(ADJUST 반영). 화면에서 남는 AP 를 미리 보여줄 때 쓴다.
+  B.actionCost = function (u, skillKey) {
+    if (skillKey === MOVE()) return C.TURN_POINT_MOVE || 2;
+    if (skillKey === WAIT() || !skillKey) return C.TURN_POINT_WAIT || 1;
+    const sk = LOSim.ai && LOSim.ai.skillByKey ? LOSim.ai.skillByKey(u, skillKey) : null;
+    return sk ? (LOSim.ai.adjustedAP ? LOSim.ai.adjustedAP(u, sk) : LOSim.num(sk.levelTable, 'NeedActionPoint')) : 0;
+  };
+  B.battleStart = battleStart; // 라운드 되돌리기: 기록해 둔 라운드 시작 상태에서 다시 행동 예약부터
   B.resume = function (b) { if (b.s.phase === 'input') b.s.phase = 'ai'; };
 
-  // BattleRoundManager.OnChangeRound -> RoundEnding -> RoundStarting -> coNextRound
-  function onChangeRound(b) { b.round++; b.totalRounds++; b.s.phase = 'nextRound'; }
+  // BattleRoundManager.OnChangeRound (BEFORE_BATTLE_RENEWAL): 라운드 번호 증가 + ListCreature 전원 지속 피해,
+  // 이어서 BattleState_RoundEnding 의 적 전열 당기기(CheckMovingGrid), 그 다음 coNextRound.
+  function onChangeRound(b) {
+    b.round++; b.totalRounds++; b.waveRound = (b.waveRound || 0) + 1; b.maxWaveRound = Math.max(b.maxWaveRound || 1, b.waveRound); /* 한 웨이브에 걸린 가장 긴 라운드(마법사 웨이브당 상한) */
+    b.apTime += ROUND_TIME;
+    const list = b.units.filter((u) => !u.removed);
+    if (LOSim.buffs && LOSim.buffs.applyDotAll) LOSim.buffs.applyDotAll(b, list);
+    checkMovingGrid(b);
+    if (b.iw) iwPhaseCheck(b);
+    b.s.phase = 'nextRound';
+  }
+  // BattleRoundManager.CheckMovingGrid: 고정형 적이 없고 적 전열(칸 0·3·6)이 비면 모든 적을 한 칸씩 앞으로.
+  function checkMovingGrid(b) {
+    const enemies = b.units.filter((u) => isMob(u) && alive(u));
+    if (!enemies.length) return;
+    const FIXED = E.MONSTER_TYPE ? E.MONSTER_TYPE.FIXED : 2;
+    if (enemies.find((e) => LOSim.num(e.table, 'MonsterType') === FIXED)) return;
+    const frontEmpty = () => enemies.filter((e) => e.gridPos % 3 === 0 && e.hp > 0).length === 0;
+    let guard = 0;
+    while (frontEmpty() && ++guard < 4) {
+      for (const e of enemies) if (e.gridPos % 3 !== 0) e.gridPos--;
+    }
+    if (guard > 0) {
+      log(b, 'pullFront', { units: enemies.map((e) => e.key + '@' + e.gridPos) });
+      if (LOSim.buffs && LOSim.buffs.updateAll) LOSim.buffs.updateAll(b);
+    }
+  }
 
   function processSummonLifeCycle(b) {
     for (const u of live(b)) if (isSum(u)) {
@@ -475,251 +466,386 @@
       if (u.leftRoundCount <= 0) { u.leftRoundCount = 0; removeUnit(b, u); log(b, 'summonExpire', { unit: u.key }); }
     }
   }
-
   function removeUnit(b, u) {
     u.removed = true;
     if (LOSim.buffs && LOSim.buffs.onUnitRemoved) LOSim.buffs.onUnitRemoved(b, u);
   }
-
-  // coNextRound (renewal)
-  function nextRound(b) {
-    for (const u of b.units) if (!u._bsInit) { B.addUnit(b, u); } // summons pushed by combat.js spawnSummon
-    processSummonLifeCycle(b);
-    sortUnits(b);
-    if (monsters(b).length === 0) { endRound(b); return; }
-    if (characters(b).length === 0) { finish(b, 'lose', 'all PCs dead'); return; } // (EW squad swap not simulated)
-    for (const u of live(b)) { u.reserveSkillList.length = 0; u.flags.beAttacked = false; u.flags.isHit = false; } // InitValue
-    for (const u of live(b)) recalc(b, u);
-    roundStartBuffs(b);
-    const list = live(b);
-    const t = nextAPAdvanceTime(b, list);
-    b.s.apAdvance = t; b.apTime += t;
-    for (const r of b.reserveSkills) {
-      r.previousActionPoint = r.actionPoint;
-      if (r.delayChargeCount > 0) r.actionPoint = Math.min(ACTIVE_ROUND(), r.actionPoint + r.recoverySpeed * t);
-    }
-    const turns = list.map((u) => ({
-      aid: u.aid, creature: u, index: 1, isReserve: 0, preTurnPos: u.turnPos, reserveRound: b.round,
-      turnPos: has(u, 'STAGE_AP_STOP') ? u.turnPos : Math.min(ACTIVE_ROUND(), u.turnPos + turnSpeed(u) * t),
-    }));
-    for (const r of b.reserveSkills) if (r.owner) turns.push(reserveTurn(b, r));
-    turns.sort(turnCompare(b));
-    advanceClock(b, t);
-    acquireTurnStart(b, turns);
-    roundStarted(b, turns);
+  function sortUnits(b) { // coNextRound ListCreature sort: CreatureType then LineSpot
+    b.units.sort((x, y) => (ctype(x) - ctype(y)) || (x.gridPos < y.gridPos ? -1 : 1));
   }
 
-  // BattleManager.CalcNewTurn (renewal). The extra per-reserved-skill TurnInfo rows of the C# never qualify
-  // (their TurnPos = AP - NeedActionPoint < 100 because AP is clamped to 100) and are omitted.
+  // BattleRoundManager.coNextRound (BEFORE_BATTLE_RENEWAL)
+  function nextRound(b) {
+    for (const u of b.units) if (!u._bsInit) B.addUnit(b, u); // combat.js spawnSummon 이 넣은 소환물
+    processSummonLifeCycle(b);
+    b.units = b.units.filter((u) => !u.removed && (u.hp > 0 || isSum(u)));
+    purgeDeadReserves(b);
+    sortUnits(b);
+    if (monsters(b).length === 0) { endRound(b); return; }
+    if (characters(b).length === 0) { finish(b, 'lose', 'all PCs dead'); return; }
+    const list = live(b);
+    const turns = [];
+    for (const u of list) {
+      u.reserveSkillList.length = 0;
+      u.flags.beAttacked = false; u.flags.isHit = false; // InitValue
+      const pre = u.turnPos;
+      const tp = has(u, 'STAGE_AP_STOP') ? pre : Math.min(AP_MAX(), pre + turnSpeed(u));
+      turns.push({ aid: u.aid, creature: u, index: 1, isReserve: 0, preTurnPos: pre, turnPos: tp, keyStr: '', reserveRound: getReserveRound(u, b.round, tp, false) });
+      if (LOSim.buffs && LOSim.buffs.reduceRoundDurations) LOSim.buffs.reduceRoundDurations(b, u); // reduceBuffTurns
+    }
+    for (const r of b.reserveSkills) if (r.owner) {
+      turns.push({ aid: rAid(r), creature: r.owner, index: 1, isReserve: 1, reserve: r, keyStr: r.skillKey, reserveRound: r.targetRound, preTurnPos: 0, turnPos: 0 });
+    }
+    if (LOSim.buffs && LOSim.buffs.onRoundStartLegacy) LOSim.buffs.onRoundStartLegacy(b, list);
+    else for (const u of list) fire(b, TR.ROUND_START, { owner: u, unit: u });
+    for (const u of b.units) if (!u.removed) recalc(b, u);
+    // ROUND_START 발동으로 AP 가 바뀐 만큼 다시 반영
+    for (const t of turns) {
+      if (!t.isReserve) {
+        const c = t.creature;
+        if (has(c, 'STAGE_AP_STOP')) t.turnPos = t.preTurnPos;
+        else t.turnPos = Math.min(AP_MAX(), t.turnPos + c.turnPos - t.preTurnPos);
+        t.preTurnPos = c.turnPos;
+        t.reserveRound = getReserveRound(c, b.round, t.turnPos, false);
+      }
+      if (t.turnPos < 0) t.turnPos = 0;
+    }
+    turns.sort(turnCompare());
+    setTurnInfo(b, turns);
+    b.s.turnList = turns;
+    battleStart(b);
+  }
+
+  // BattleManager.CalcNewTurn (BEFORE_BATTLE_RENEWAL). 라운드 안에서 다음에 행동할 차례 하나를 고른다.
   function calcNewTurn(b) {
     for (const u of b.units) if (!u._bsInit) B.addUnit(b, u);
-    const turns = [];
-    for (const u of live(b)) {
-      recalc(b, u);
-      turns.push({ aid: u.aid, creature: u, index: 1, isReserve: 0, preTurnPos: u.turnPos, turnPos: u.turnPos, reserveRound: b.round });
+    purgeDeadReserves(b);
+    const round = b.round;
+    const list = b.units.filter((u) => !u.removed && u.hp > 0);
+    const turnList = [];
+    for (const u of list) {
+      recalc(b, u); updateBuff(b, u);
+      const t = { aid: u.aid, creature: u, index: 1, isReserve: 0, preTurnPos: u.turnPos, turnPos: u.turnPos, keyStr: '' };
+      if (u.turnPos >= 10) {
+        // 턴 위치로만 계산하면 다음 라운드에 행동할 녀석이 이번에 들어가므로, 예약한 행동이 없으면 다음 라운드
+        if (u.reserveSkillList.length === 0) t.reserveRound = round + 1;
+        else t.reserveRound = has(u, 'STAGE_AP_STOP') ? round + 1 : round;
+      } else {
+        const temp = 10 - u.turnPos, sp = turnSpeed(u);
+        if (sp === 0) t.reserveRound = round + 1;
+        else {
+          const n = temp / sp;
+          t.reserveRound = temp % sp === 0 ? round + Math.trunc(n) : round + (Math.trunc(n) + 1);
+        }
+      }
+      turnList.push(t);
     }
-    for (const r of b.reserveSkills) if (r.owner) turns.push(reserveTurn(b, r));
-    if (!turns.length) return null;
-    turns.sort(turnCompare(b));
-    const s = b.s;
-    if (s.confirmed) {
-      const c = s.confirmed; s.confirmed = null;
-      const ct = turns.find((t) => t.aid === c.aid && (t.isReserve | 0) === (c.isReserve | 0) && t.index === c.index && (!t.isReserve || t.reserve === c.reserve));
-      const a = ct && ct.creature;
-      if (ct && a && alive(a) && ct.reserveRound === b.round &&
-        (ct.isReserve ? isReady(ct.reserve) : a.turnPos >= ACTIVE_ROUND() && !has(a, 'STAGE_AP_STOP'))) {
-        turns.splice(turns.indexOf(ct), 1); turns.unshift(ct);
+    for (const r of b.reserveSkills) if (r.owner) {
+      turnList.push({ aid: rAid(r), creature: r.owner, index: 1, isReserve: 1, reserve: r, keyStr: r.skillKey, reserveRound: r.targetRound, preTurnPos: 0, turnPos: 0 });
+    }
+    if (!turnList.length) return null;
+    const sorted = turnList.slice();
+    // 행동 가능한 유닛(AP 10 이상)의 예약 행동별 예상 AP·라운드 항목(표시용이지만 정렬에 섞인다)
+    const able = list.filter((u) => u.turnPos >= 10).map((u, i) => [u, i]).sort((x, y) => (y[0].turnPos - x[0].turnPos) || (x[1] - y[1])).map((x) => x[0]);
+    const AI = LOSim.ai || {};
+    for (const actor of able) {
+      if (actor.reserveSkillList.length === 0) continue;
+      let index = turnList.find((t) => t.aid === actor.aid && !t.isReserve && t.reserveRound === round) ? 2 : 0;
+      let ap = actor.turnPos, cnt = 0;
+      for (const sel of actor.reserveSkillList) {
+        if (!turnList.find((t) => t.aid === actor.aid && t.keyStr !== sel.skillKey && !t.isReserve)) continue;
+        const ti = { creature: actor, isReserve: 0 };
+        if (sel.skillKey === MOVE()) { ap -= C.TURN_POINT_MOVE || 2; ti.reserveRound = getReserveRound(actor, round, ap, true); }
+        else if (sel.skillKey === WAIT() && actor.reserveSkillList.length === 1) { ap -= C.TURN_POINT_WAIT || 1; ti.reserveRound = getReserveRound(actor, round, ap, true); }
+        else if (sel.skillKey === WAIT() && cnt === 1) { ap -= C.TURN_POINT_WAIT || 1; ti.reserveRound = getReserveRound(actor, round, ap, true); }
+        else {
+          const skill = AI.skillByKey ? AI.skillByKey(actor, sel.skillKey) : null;
+          if (!skill) continue;
+          ap -= AI.adjustedAP ? AI.adjustedAP(actor, skill) : LOSim.num(skill.levelTable, 'NeedActionPoint');
+          const crit = skill.key === 'Skill_MP_Stalker_N_1' || skill.key === 'Skill_MP_Stalker_N_2'; // Skill.IsCriticalAttackSkill
+          ti.reserveRound = getReserveRound(actor, round, ap, cnt >= 1 || crit || actor.reserveSkillList.length === 1);
+        }
+        ti.aid = actor.aid; ti.turnPos = ap; ti.index = index++; ti.keyStr = sel.skillKey; ti.predicted = true;
+        actor.tempSkillKey = sel.skillKey;
+        sorted.push(ti);
+        cnt++;
       }
     }
-    for (const t of turns) {
-      if (!t.isReserve) { const a = t.creature; if (!a || has(a, 'STAGE_AP_STOP')) continue; }
-      if (t.isReserve && !isReady(t.reserve)) continue;
-      if ((t.isReserve || t.turnPos >= ACTIVE_ROUND()) && t.reserveRound === b.round) return t;
+    // 다음 라운드 이후 항목은 그 라운드까지의 AP 회복을 더해 정렬한다(상한 20).
+    for (const t of sorted) {
+      const actor = getCreature(b, t.aid);
+      if (t.reserveRound > round && actor) {
+        if (actor.aid === 1) { // 원본의 디버그 잔재: ActorID 1 이고 AP 조정 버프가 있으면 TurnPos 를 조정 AP 값으로 덮어쓴다
+          const ta = able.find((x) => x.aid === actor.aid);
+          const sk = ta && ta.tempSkillKey && AI.skillByKey ? AI.skillByKey(ta, ta.tempSkillKey) : null;
+          if (sk && AI.adjustedAP && AI.adjustedAP(ta, sk) !== LOSim.num(sk.levelTable, 'NeedActionPoint')) t.turnPos = AI.adjustedAP(ta, sk);
+        }
+        t.turnPos = Math.min(20, t.turnPos + turnSpeed(actor) * (t.reserveRound - round));
+      }
     }
+    sorted.sort(turnCompare());
+    b.s.turnList = sorted;
+    for (const t of sorted) if ((t.isReserve || t.turnPos >= 10) && t.reserveRound === round) return t;
     return null;
   }
 
-  function prepareReservedAction(b, r) {
-    const i = b.reserveSkills.indexOf(r); if (i >= 0) b.reserveSkills.splice(i, 1);
-    b.s.executingReserved = r;
-    const turn = reserveTurn(b, r);
-    r.owner.reserveSkillList.unshift({ aid: rAid(r), skillKey: r.skillKey, targetGridPos: r.targetGridPos === undefined ? 255 : r.targetGridPos, targetAid: rTargetAid(r), reserve: r });
-    return turn;
+  // ------------------------------------------------------------------ ExtraAction (coBattleAI 앞부분): 반격 -> 협동 -> 지원
+  const slotSkill = (u, slot) => (LOSim.ai && LOSim.ai.skillBySlot ? LOSim.ai.skillBySlot(u, slot) : null);
+  const inDistance = (u, skill, target) => (LOSim.combat && LOSim.combat.isDistance ? LOSim.combat.isDistance(u, skill, target, null, {}) : true);
+  const lastMain = (u) => (u.flags && u.flags.lastMainTarget && !u.flags.lastMainTarget.removed ? u.flags.lastMainTarget : null);
+  const lastTargets = (u) => ((u.flags && u.flags.lastTargets) || []).filter((x) => x && !x.removed);
+  function gridOfSkill(skill) { return LOSim.T('Table_Grid', LOSim.str(skill.levelTable, 'GridIndex')); }
+  function derivedTurn(b, kind, unit, extra) {
+    const lt = b.s.lastActionTurn || {};
+    return Object.assign({ kind, aid: unit.aid, creature: unit, index: lt.index || 1, reserveRound: lt.reserveRound, turnPos: lt.turnPos, preTurnPos: lt.preTurnPos, isReserve: 0 }, extra || {});
   }
-
-  // ------------------------------------------------------------------ coBattleAI: one tick. Returns an action record or null.
-  function battleAI(b) {
+  // BattleManager.OnCounter
+  function onCounter(b, lastActor, target) {
+    const s1 = slotSkill(target, 1);
+    if (!s1 || target.type === lastActor.type) return null;
+    if (!inDistance(target, s1, lastActor)) return null;
+    const counter = derivedTurn(b, 'counter', target, { isCounter: 1, counterBuff: buffList(target, 'STAGE_REFLECTPHYSICS_RATIO_DEFENDER')[0] || null });
+    target.reserveSkillList.unshift({ aid: target.aid, skillKey: s1.key, targetAid: lastActor.aid, targetGridPos: lastActor.gridPos });
+    b.s.lastSpecial = counter;
+    return counter;
+  }
+  // BattleManager.CounterBuffCheckErase
+  function counterBuffCheckErase(b, counter, lastActor) {
+    const er = (u) => { if (LOSim.buffs && LOSim.buffs.eraseTrigger) { LOSim.buffs.eraseTrigger(b, u, TR.USE_SKILL_ENEMY); LOSim.buffs.eraseTrigger(b, u, TR.AFTER_COUNTER); } };
+    const main = lastMain(lastActor);
+    if (main && (!counter || counter.creature !== main)) er(main);
+    for (const c of lastTargets(lastActor)) if (!counter || c !== counter.creature) er(c);
+  }
+  function enqueueAssistSel(u, skill, target) {
+    const g = gridOfSkill(skill);
+    const gp = g && LOSim.num(g, 'UsePoint') === 0 ? LOSim.num(g, 'StandardPoint') : target.gridPos; // 고정 좌표 스킬
+    u.reserveSkillList.unshift({ aid: u.aid, skillKey: skill.key, targetAid: target.aid, targetGridPos: gp });
+  }
+  // BattleManager.GetTogetherAction (슬롯·지원자 하나)
+  function tryTogether(b, lastActor, slot, supporter) {
+    if (!supporter || !alive(supporter)) return null;
+    if (has(supporter, 'STAGE_SEAL_SKILL')) { log(b, 'together_fail', { unit: uref(supporter), why: 'seal' }); return null; }
+    if (has(supporter, 'STAGE_AP_STOP')) { log(b, 'together_fail', { unit: uref(supporter), why: 'ap_stop' }); return null; }
+    const sk = slotSkill(supporter, slot);
+    if (!sk) return null;
+    let target = lastMain(lastActor);
+    if (target && !alive(target)) target = null;
+    if (!target && lastTargets(lastActor).length) {
+      const inD = lastTargets(lastActor).filter((c) => alive(c) && inDistance(supporter, sk, c));
+      if (!inD.length) { log(b, 'together_fail', { unit: uref(supporter), why: 'range' }); return false; }
+      target = inD[b.rng.int(inD.length)];
+    }
+    if (target && target.type !== supporter.type) {
+      if (inDistance(supporter, sk, target)) {
+        enqueueAssistSel(supporter, sk, target);
+        const t = derivedTurn(b, 'assist', supporter, { isAssist: 1, assistType: 'together', from: lastActor, fromSkillKey: lastActor.lastSkillInfo && lastActor.lastSkillInfo.skillKey });
+        b.s.lastSpecial = t;
+        b.s.togetherQueue.push(t);
+        return t;
+      }
+      log(b, 'together_fail', { unit: uref(supporter), why: 'range' });
+    }
+    return null;
+  }
+  function extraAction(b) {
     const s = b.s;
-    if (monsters(b).length === 0) { endRound(b); return null; }
-    if (characters(b).length === 0) { finish(b, 'lose', 'all PCs dead'); return null; }
     let actionTurn = null;
-    if (s.moveFollowup) {
-      const next = s.moveFollowup;
-      if (!alive(next.creature) || !actAfterMoveOn(b)) s.moveFollowup = null;
-      else {
-        if (!next.prepared) {
-          next.prepared = true;
-          next.creature.reserveSkillList.length = 0;
-          if (isPC(next.creature) && LOSim.ai.autoCharacter) LOSim.ai.autoCharacter(b, next.creature);
-          s.confirmed = next;
-          if (b.hooks.beforeAction && b.hooks.beforeAction(b, next)) { s.phase = 'input'; return null; }
+    if (!s.lastActionTurn) return null;
+    const sp = s.lastSpecial;
+    const assist = sp && sp.kind === 'assist' ? sp : null;
+    let counter = sp && sp.kind === 'counter' ? sp : null;
+    const lastActor = getCreature(b, s.lastActionTurn.aid);
+    if (!counter) {
+      if (lastActor) {
+        const main = lastMain(lastActor);
+        if (main && alive(main) && !(main.flags && main.flags.counterRemoved) && has(main, 'STAGE_REFLECTPHYSICS_RATIO_DEFENDER') && lastActor.lastSkillInfo) {
+          if (has(main, 'STAGE_SEAL_SKILL')) log(b, 'counter_fail', { unit: uref(main), why: 'seal' });
+          else if (has(main, 'STAGE_AP_STOP')) log(b, 'counter_fail', { unit: uref(main), why: 'ap_stop' });
+          else { counter = onCounter(b, lastActor, main); if (counter) actionTurn = counter; }
         }
-        actionTurn = next; s.moveFollowup = null; s.lastActionTurn = next;
+        const lts = lastTargets(lastActor);
+        if (lts.length && !counter) {
+          const cands = lts.filter((c) => alive(c) && has(c, 'STAGE_REFLECTPHYSICS_RATIO_DEFENDER') && lastActor.lastSkillInfo && !(c.flags && c.flags.counterRemoved))
+            .map((c, i) => [c, i]).sort((x, y) => (LOSim.stats.getAtk(y[0]) - LOSim.stats.getAtk(x[0])) || (x[1] - y[1])).map((x) => x[0]);
+          for (const c of cands) {
+            if (counter) break;
+            if (has(c, 'STAGE_SEAL_SKILL')) log(b, 'counter_fail', { unit: uref(c), why: 'seal' });
+            else if (has(c, 'STAGE_AP_STOP')) log(b, 'counter_fail', { unit: uref(c), why: 'ap_stop' });
+            else { counter = onCounter(b, lastActor, c); if (counter) actionTurn = counter; }
+          }
+        }
+        counterBuffCheckErase(b, counter, lastActor);
+      }
+    } else counter = null;
+    // 협동공격
+    if (!assist && !counter && lastActor && lastActor.lastSkillInfo) {
+      const tb = buffList(lastActor, 'STAGE_TOGETHER_ATTACK_ACTIVE_SKILL_1').concat(buffList(lastActor, 'STAGE_TOGETHER_ATTACK_ACTIVE_SKILL_2'));
+      if (tb.length) {
+        const sortedB = tb.slice().sort((x, y) => x.id - y.id);
+        for (const tbf of sortedB) {
+          const slot = tbf.type === BT.STAGE_TOGETHER_ATTACK_ACTIVE_SKILL_1 ? 1 : 2;
+          const supporter = b.units.find((u) => !u.removed && u.key === tbf.strValue && !isSum(u)) || null; // GetTogetherCreature
+          const r = tryTogether(b, lastActor, slot, supporter);
+          if (r) { actionTurn = r; break; }
+        }
+        if (LOSim.buffs && LOSim.buffs.remove) LOSim.buffs.remove(b, lastActor, (x) => tb.includes(x)); // RemoveObject(협동 버프 전부)
       }
     }
-    // ExtraAction region: counter / chain(assist) decided by combat.execute (res.extraActions) run as their own actions
-    if (s.extraQueue && s.extraQueue.length) {
-      const x = s.extraQueue.shift();
-      if (x.unit && alive(x.unit)) { b.actionCount++; return doExtraAction(b, x); }
-    }
-    if (!actionTurn && (s.apOwner || s.executingReserved) && !s.doubleActionTurn) {
-      if (!s.ownerTurnEndApplied && s.apOwner) {
-        creatureTurnTrigger(b, s.apOwner, false);
-        creatureTurnEndDurations(b, s.apOwner);
-        s.ownerTurnEndApplied = true;
-      }
-      if (s.executingReserved) s.executingReserved = null;
-      for (const r of b.reserveSkills) if (r.delayChargeCount === 0) r.isTurnEndReady = true;
-      const te = b.reserveSkills.find((r) => r.delayChargeCount === 0 && isReady(r) && r.owner && alive(r.owner));
-      if (te) {
-        actionTurn = prepareReservedAction(b, te);
-        s.lastActionTurn = actionTurn;
-      } else {
-        if (s.apOwner) resetActionPoint(s.apOwner, b);
-        s.apOwner = null; s.ownerTurnEndApplied = false;
-        onChangeRound(b);
-        return null;
-      }
-    }
-    let guard = 0;
-    while (!actionTurn) {
-      if (++guard > 50) { finish(b, 'stuck', 'coBattleAI: CalcNewTurn keeps returning a turn whose actor cannot act (client infinite loop)'); return null; }
-      if (s.doubleActionTurn && s.doubleActionTurn.creature && b.actualKey !== WAIT() && b.actualKey !== MOVE()) {
-        actionTurn = s.doubleActionTurn;
-        actionTurn.creature.reserveSkillList.unshift(s.doubleActionSel);
-        s.doubleActionTurn = null; s.doubleActionSel = null;
-      } else {
-        actionTurn = calcNewTurn(b);
-        if (!actionTurn) break;
-        const a = actionTurn.creature;
-        if (a && actionTurn.isReserve) actionTurn = prepareReservedAction(b, actionTurn.reserve);
-        else if (!a || !alive(a) || a.turnPos < ACTIVE_ROUND()) { actionTurn = null; continue; }
-      }
-      if (actionTurn) {
-        s.lastActionTurn = actionTurn;
-        const a = actionTurn.creature;
-        if (!actionTurn.isReserve && a && a.reserveSkillList.length > 0) {
-          const d = a.reserveSkillList[0];
-          const ds = d && LOSim.ai && LOSim.ai.skillByKey ? LOSim.ai.skillByKey(a, d.skillKey) : null;
-          if (d && ds && has(a, 'STAGE_DOUBLE_ATTACK_RATIO')) {
-            const slot = LOSim.num(ds.table, 'SkillSlotType');
-            if (slot === 1 || slot === 2) {
-              s.doubleActionTurn = Object.assign({}, actionTurn, { isDouble: 1 });
-              s.doubleActionSel = d;
+    // 지원공격
+    if ((!assist || assist.assistType !== 'normal') && !counter && !actionTurn && lastActor && lastActor.lastSkillInfo) {
+      const sb = buffList(lastActor, 'STAGE_SUPPORT_ATTACK');
+      if (sb.length) {
+        const sortedB = sb.map((x, i) => [x, i]).sort((x, y) => ((y[0].from ? LOSim.stats.getAtk(y[0].from) : 0) - (x[0].from ? LOSim.stats.getAtk(x[0].from) : 0)) || (x[1] - y[1])).map((x) => x[0]);
+        for (const bf of sortedB) {
+          const supporter = bf.from && !bf.from.removed ? bf.from : null;
+          const rate = LOSim.buffs && LOSim.buffs.levelValue ? LOSim.buffs.levelValue(bf) : bf.attrValue;
+          if (!actionTurn && supporter && b.rng() <= rate) {
+            if (has(supporter, 'STAGE_SEAL_SKILL')) log(b, 'support_fail', { unit: uref(supporter), why: 'seal' });
+            else if (has(supporter, 'STAGE_AP_STOP')) log(b, 'support_fail', { unit: uref(supporter), why: 'ap_stop' });
+            else if (alive(supporter)) {
+              const sk = slotSkill(supporter, 1);
+              let target = lastMain(lastActor);
+              if (target && !alive(target)) target = null;
+              if (!target && lastTargets(lastActor).length) { const lt = lastTargets(lastActor).filter(alive); if (lt.length) target = lt[b.rng.int(lt.length)]; }
+              if (sk && target && target.type !== supporter.type) {
+                if (inDistance(supporter, sk, target)) {
+                  enqueueAssistSel(supporter, sk, target);
+                  actionTurn = derivedTurn(b, 'assist', supporter, { isAssist: 1, assistType: 'normal', from: lastActor, fromSkillKey: lastActor.lastSkillInfo && lastActor.lastSkillInfo.skillKey });
+                  b.s.lastSpecial = actionTurn;
+                  s.lastActionTurn = null;
+                } else log(b, 'support_fail', { unit: uref(supporter), why: 'range' });
+              }
             }
           }
         }
       }
     }
-    b.actionCount++;
-    if (actionTurn) {
-      const a = actionTurn.creature;
-      if (!s.apOwner && !actionTurn.isReserve && !actionTurn.isDouble) {
-        s.apOwner = a;
-        for (const u of b.units) if (u !== a) cancelActionPointCycle(u);
-        beginActionPointCycle(a);
-      }
-      const rec = doTurnAction(b, a, actionTurn);
-      if (rec.kind === 'wait' && alive(a) && b.hooks && b.hooks.waitHeal && b.hooks.waitHeal()) {
-        const count = a.flags.waitHealCount || 0;
-        const rates = [0.2, 0.15, 0.1, 0.05, 0.025, 0.0125, 0.01];
-        const rate = count < rates.length ? rates[count] : 0.01 * Math.pow(0.5, count - 6);
-        const healed = Math.max(0, Math.min(Math.trunc(a.maxHp * rate), a.maxHp - a.hp));
-        a.flags.waitHealCount = count + 1; // AP는 아래 공통 규칙(대기 소모 50)대로 처리한다 (2026-10-31, V1.31)
-        a.hp += healed; a.stats.healDone += healed;
-        if (healed > 0) log(b, 'heal', { src: uref(a), dst: uref(a), amount: healed, hp: a.hp });
-        rec.waitHeal = healed;
-        rec.waitHealRate = rate;
-      }
-      if (rec.kind === 'move' && !actionTurn.isReserve && !actionTurn.isDouble && !actionTurn.isMoveFollowup && actAfterMoveOn(b)) {
-        s.moveFollowup = Object.assign({}, actionTurn, { isMoveFollowup: true, prepared: false });
-      }
-      // 자기 행동이 소모한 AP를 100점 기준 트랙 단위로 누적해 턴 종료 후 출발점을 정한다.
-      // 스킬: 소모 AP×10. 이동: 20('이동 시 AP 20 소모 후 행동'이 켜진 경우). 대기: 50 고정.
-      if (!actionTurn.isReserve && !actionTurn.isDouble) {
-        if (rec.kind === 'skill') {
-          const used = LOSim.ai.skillByKey(a, rec.skill);
-          const cost = used ? LOSim.num(used.levelTable, 'NeedActionPoint') : 10;
-          addApCost(a, cost > 0 ? cost * 10 : ACTIVE_ROUND());
-        } else if (rec.kind === 'move' && moveApCostOn(b)) {
-          addApCost(a, 20);
-        } else if (rec.kind === 'wait') {
-          addApCost(a, WAIT_AP_COST); // 대기는 소모 행동력 5(트랙 50)로 고정 (2026-10-31)
+    if (s.togetherQueue.length) actionTurn = s.togetherQueue.shift();
+    return actionTurn;
+  }
+
+  // RemoveReserveRoundSkill(aid): 해당 유닛의 첫 지연 스킬을 꺼내 행동 예약 끝에 붙인다.
+  function prepareReservedAction(b, turn) {
+    const i = b.reserveSkills.findIndex((r) => rAid(r) === turn.aid);
+    const r = i >= 0 ? b.reserveSkills.splice(i, 1)[0] : turn.reserve;
+    const a = getCreature(b, turn.aid);
+    const t = { kind: 'reserve', aid: turn.aid, creature: a, index: turn.index, isReserve: 1, reserve: r, reserveRound: b.round, turnPos: 0, preTurnPos: 0 };
+    if (a && r) a.reserveSkillList.push({ aid: rAid(r), skillKey: r.skillKey, targetGridPos: r.targetGridPos === undefined ? 255 : r.targetGridPos, targetAid: rTargetAid(r), reserve: r });
+    return t;
+  }
+
+  // ------------------------------------------------------------------ coBattleAI (BEFORE_BATTLE_RENEWAL): 한 번에 행동 하나
+  function battleAI(b) {
+    const s = b.s;
+    if (monsters(b).length === 0) { endRound(b); return null; }
+    if (characters(b).length === 0) { finish(b, 'lose', 'all PCs dead'); return null; }
+    let actionTurn = null;
+    if (s.pendingTurn) { actionTurn = s.pendingTurn; s.pendingTurn = null; s.confirmed = null; }
+    else {
+      actionTurn = extraAction(b);
+      let guard = 0;
+      while (!actionTurn) {
+        if (++guard > 60) {
+          const lt = b.s.lastCalc || {};
+          finish(b, 'stuck', 'coBattleAI: CalcNewTurn 이 행동할 수 없는 차례를 계속 돌려줌(클라이언트 무한 반복) -- ' + JSON.stringify({ aid: lt.aid, key: lt.creature && lt.creature.key, turnPos: lt.turnPos, predicted: !!lt.predicted, realAP: lt.creature && lt.creature.turnPos, rr: lt.reserveRound, round: b.round, hp: lt.creature && lt.creature.hp, removed: lt.creature && !!lt.creature.removed }));
+          return null;
+        }
+        if (s.doubleActionTurn && s.doubleActionTurn.creature && b.actualKey !== WAIT() && b.actualKey !== MOVE()) {
+          actionTurn = s.doubleActionTurn;
+          actionTurn.creature.reserveSkillList.unshift(s.doubleActionSel);
+          s.doubleActionTurn = null; s.doubleActionSel = null;
+        } else {
+          b.turnCount = (b.turnCount || 0) + 1;
+          const t = calcNewTurn(b);
+          b.s.lastCalc = t;
+          if (!t) break;
+          const a = getCreature(b, t.aid);
+          if (a && t.isReserve) actionTurn = prepareReservedAction(b, t);
+          else if (!a || !alive(a) || a.turnPos < ACTIVE_ROUND()) { actionTurn = null; continue; }
+          else actionTurn = { kind: 'normal', aid: t.aid, creature: a, index: t.index, isReserve: 0, reserveRound: t.reserveRound, turnPos: t.turnPos, preTurnPos: t.preTurnPos };
+        }
+        if (actionTurn) {
+          s.lastActionTurn = actionTurn;
+          s.lastSpecial = null;
+          const a = actionTurn.creature;
+          if (a) {
+            const d = a.reserveSkillList[0];
+            if (!d) { if (has(a, 'STAGE_DOUBLE_ATTACK_RATIO')) bump(b, 'double_peek_empty'); } // C# Queue.Peek 예외 지점
+            else if (has(a, 'STAGE_DOUBLE_ATTACK_RATIO')) {
+              const ds = LOSim.ai && LOSim.ai.skillByKey ? LOSim.ai.skillByKey(a, d.skillKey) : null;
+              const slot = ds ? LOSim.num(ds.table, 'SkillSlotType') : 0;
+              if (slot === 1 || slot === 2) { s.doubleActionTurn = Object.assign({}, actionTurn, { kind: 'double', isDouble: 1 }); s.doubleActionSel = d; }
+            }
+          }
         }
       }
-      return rec;
+      // 본 행동 직전 멈춤 훅(실험 화면·탐색 AI): true 를 돌려주면 입력 대기. 재개하면 같은 차례를 실행한다.
+      if (actionTurn && actionTurn.kind === 'normal' && b.hooks && b.hooks.beforeAction && b.hooks.beforeAction(b, actionTurn)) {
+        s.pendingTurn = actionTurn; s.confirmed = actionTurn; s.phase = 'input';
+        return null;
+      }
+    }
+    b.actionCount++;
+    if (actionTurn) {
+      const a = getCreature(b, actionTurn.aid) || actionTurn.creature;
+      return doTurnAction(b, a, actionTurn);
     }
     onChangeRound(b);
     return null;
   }
 
-  // ------------------------------------------------------------------ Creature.DoTurnAction (+ Enemy/Summon overrides)
+
+  // ------------------------------------------------------------------ Creature.DoTurnAction (+ Enemy/Summon overrides), 라운드제
   function doTurnAction(b, a, turn, depth) {
     depth = depth || 0;
     const AI = LOSim.ai || {};
-    const isReserve = !!turn.isReserve, isDouble = !!turn.isDouble;
-    if ((isMob(a) || isSum(a)) && AI.runAI && !a.inert) { // inert (customWaves dummy): no AI -> Wait
-      if (!isReserve || isSum(a)) AI.runAI(b, a); // Enemy: AI() unless counter/assist/reserve; Summon: unless counter/assist
-      if (isMob(a) && isReserve && a.reserveSkillList.length === 0 && turn.reserve) {
-        const r = turn.reserve;
-        a.reserveSkillList.push({ aid: rAid(r), skillKey: r.skillKey, targetGridPos: r.targetGridPos === undefined ? 255 : r.targetGridPos, targetAid: rTargetAid(r), reserve: r });
+    const isReserve = !!turn.isReserve, isDouble = !!turn.isDouble, isCounter = !!turn.isCounter, isAssist = !!turn.isAssist;
+    const isNormal = !isReserve && !isDouble && !isCounter && !isAssist;
+    if (!a) return { type: 'noop', reason: 'no actor' };
+    if (depth === 0) {
+      if (isMob(a) && AI.runAI && !a.inert) { // Enemy.DoTurnAction
+        if (!isCounter && !isAssist && !isReserve) AI.runAI(b, a);
+        if (isReserve && a.reserveSkillList.length === 0 && turn.reserve) {
+          const r = turn.reserve;
+          a.reserveSkillList.push({ aid: rAid(r), skillKey: r.skillKey, targetGridPos: r.targetGridPos === undefined ? 255 : r.targetGridPos, targetAid: rTargetAid(r), reserve: r });
+        }
+        if (a.reserveSkillList.length === 0) AI.runAI(b, a);
+      } else if (isSum(a) && AI.runAI && !a.inert) { // Summon.DoTurnAction
+        if (!isCounter && !isAssist) AI.runAI(b, a);
+        if (a.reserveSkillList.length === 0) AI.runAI(b, a);
       }
-      if (a.reserveSkillList.length === 0) AI.runAI(b, a);
     }
+    // Creature.DoTurnAction 시작부
     a.turnInfo = { reserveRound: turn.reserveRound, turnPos: turn.turnPos, isReserve: isReserve ? 1 : 0 };
+    a.flags.lastMainTarget = null; a.flags.lastTargets = [];
+    a.lastSkillInfo = null;
     a.flags.reserveDistance = isReserve && turn.reserve ? turn.reserve.distance : undefined;
-    const ownerTurnSkillUse = !isReserve && !isDouble;
+    b.actualKey = '';
     if (!alive(a)) return { type: 'noop', reason: 'actor dead' };
-    if (a.reserveSkillList.length === 0) a.reserveSkillList.push({ aid: a.aid, skillKey: WAIT(), targetAid: 0, targetGridPos: 0, missing: true });
+    if (a.reserveSkillList.length === 0) {
+      // 원본은 "예약된 스킬이 없습니다" 로그만 남기고 아무 행동 없이 끝난다 -> 전투가 멈춘다.
+      bump(b, 'missing_reserved_skill');
+      finish(b, 'stuck', '행동 차례인데 예약된 스킬이 없음: ' + a.key + ' (원본 클라이언트도 여기서 멈춤)');
+      return { type: 'noop', reason: 'no reserved skill' };
+    }
     const sel = a.reserveSkillList.shift();
     a.lastSkillInfo = sel;
     if (!sel.skillKey) sel.skillKey = WAIT();
-    if (turn.isMoveFollowup && sel.skillKey === MOVE()) sel.skillKey = WAIT();
-    let skill = null;
-    if (ownerTurnSkillUse && sel.skillKey !== WAIT() && sel.skillKey !== MOVE()) {
-      const ss = AI.skillByKey ? AI.skillByKey(a, sel.skillKey) : null;
-      if (ss && ss.cooldownLeft > 0) { sel.skillKey = WAIT(); sel.cooldownBlocked = true; }
-    }
-    let main = null;
+    const payAp = (d) => { if (isNormal) applySkillTurnDelay(a, d); };
+    let skill = null, main = null;
     const viaCombat = !!(LOSim.combat && LOSim.combat.execute);
     if (sel.skillKey !== WAIT() && sel.skillKey !== MOVE()) {
       skill = AI.skillByKey ? AI.skillByKey(a, sel.skillKey) : null;
-      if (!skill && sel.reserve && LOSim.combat && LOSim.combat.findSkill) skill = LOSim.combat.findSkill(a, sel.skillKey, sel.reserve.skillLevel); // delay skill key
-      if (viaCombat && skill) {
-        // combat.execute owns: cooldown->Wait, no-target retarget/slot swap, SEAL->Wait, StartCooldown (Creature.cs 1844-2210)
-        main = AI.getCreature ? AI.getCreature(b, sel.targetAid) : null;
-      } else if (!skill) {
-        // transformed creature: fall back to the same slot (simplified), else re-run AI and retry (C# recursion)
+      if (!skill && sel.reserve && LOSim.combat && LOSim.combat.findSkill) skill = LOSim.combat.findSkill(a, sel.skillKey, sel.reserve.skillLevel); // 지연 스킬 키
+      if (!skill) {
+        // 변신 등으로 키가 안 맞으면 AI 를 다시 돌려 재시도 (원본 재귀와 같은 뜻)
         if (depth < 3 && AI.runAI) { AI.runAI(b, a); return doTurnAction(b, a, turn, depth + 1); }
         sel.skillKey = WAIT();
-      } else {
-        main = AI.getCreature ? AI.getCreature(b, sel.targetAid) : null;
-        let n = 1;
-        if (LOSim.combat && LOSim.combat.targets) n = (LOSim.combat.targets(b, a, skill, { target: main, gridPos: sel.targetGridPos }) || []).length;
-        if (n === 0 && AI.retargetRandom) {
-          if (!AI.retargetRandom(b, sel, a, skill)) {
-            const other = AI.skillBySlot(a, LOSim.num(skill.table, 'SkillSlotType') === 1 ? 2 : 1);
-            if (other) { skill = other; sel.skillKey = other.key; }
-            if (!other || !AI.retargetRandom(b, sel, a, skill)) sel.skillKey = WAIT();
-          }
-          main = AI.getCreature(b, sel.targetAid);
-        }
-      }
+      } else main = AI.getCreature ? AI.getCreature(b, sel.targetAid) : null;
     }
-    if (!viaCombat && has(a, 'STAGE_SEAL_SKILL') && !isReserve && sel.skillKey !== WAIT() && sel.skillKey !== MOVE()) sel.skillKey = WAIT();
-
-    const rec = { type: 'action', round: b.round, wave: b.waveIndex + 1, actor: uref(a), ap: a.turnPos,
-      turnType: isReserve ? 'reserve' : isDouble ? 'double' : 'normal', kind: null, skill: null, target: null, gridPos: sel.targetGridPos };
+    const rec = { type: 'action', round: b.round, waveRound: b.waveRound, wave: b.waveIndex + 1, actor: uref(a), ap: a.turnPos,
+      turnType: isCounter ? 'counter' : isAssist ? (turn.assistType === 'together' ? 'together' : 'assist') : isReserve ? 'reserve' : isDouble ? 'double' : 'normal',
+      kind: null, skill: null, target: null, gridPos: sel.targetGridPos, assistFrom: isAssist && turn.from ? turn.from.aid : undefined }; // assistFrom: 이 지원 공격을 일으킨 아군(콘셉트 측정에서 그 아군 몫으로 셈)
     if (sel.skillKey === MOVE()) {
       const occ = live(b).some((u) => (isPC(u) || (isSum(u) && u.team === 1)) === (isPC(a) || (isSum(a) && a.team === 1)) && u.gridPos === sel.targetGridPos);
       if (has(a, 'STAGE_SNARE') || occ) sel.skillKey = WAIT();
@@ -727,38 +853,42 @@
         rec.kind = 'move'; rec.from = a.gridPos; a.gridPos = sel.targetGridPos; a.oriGridPos = a.gridPos; rec.to = a.gridPos;
         fire(b, TR.MOVE, { owner: a });
         if (LOSim.buffs && LOSim.buffs.updateAll) LOSim.buffs.updateAll(b);
-      }
-    }
-    if (sel.skillKey !== WAIT() && sel.skillKey !== MOVE()) {
-      if (a.turnPos >= ACTIVE_ROUND() || isReserve || isDouble) {
-        rec.kind = 'skill'; rec.skill = skill.key; rec.slot = LOSim.num(skill.table, 'SkillSlotType');
-        rec.target = uref(main);
-        b.actualKey = sel.skillKey;
-        if (viaCombat) {
-          const mt = sel.reserve ? (sel.reserve.targetUnit && alive(sel.reserve.targetUnit) ? sel.reserve.targetUnit : { gridPos: sel.reserve.targetGridPos }) : { target: main, gridPos: sel.targetGridPos };
-          const res = LOSim.combat.execute(b, a, skill, mt,
-            { gridPos: sel.targetGridPos, isReserve, isDoubleAction: isDouble, reserve: sel.reserve || null });
-          afterExecute(b, a, res, rec);
-        } else {
-          if (ownerTurnSkillUse) startCooldown(skill, b);
-          a.stats.actions++;
-          a.stats.skillUse[skill.key] = (a.stats.skillUse[skill.key] || 0) + 1;
-        }
+        payAp(C.TURN_POINT_MOVE || 2);
+        b.actualKey = MOVE();
+        a.stats.actions++;
+        rec.apAfter = a.turnPos;
         log(b, 'action', rec);
         return rec;
       }
-      sel.skillKey = WAIT();
     }
-    if (sel.skillKey === WAIT()) {
-      rec.kind = 'wait'; if (sel.cooldownBlocked) rec.reason = 'cooldown'; if (sel.missing) rec.reason = 'no reserved skill';
-      fire(b, TR.WAIT, { owner: a });
+    if (sel.skillKey !== WAIT() && skill && viaCombat) {
+      rec.kind = 'skill'; rec.skill = skill.key; rec.slot = LOSim.num(skill.table, 'SkillSlotType');
+      rec.target = uref(main);
+      b.actualKey = sel.skillKey;
+      const mt = sel.reserve ? (sel.reserve.targetUnit && alive(sel.reserve.targetUnit) ? sel.reserve.targetUnit : { gridPos: sel.reserve.targetGridPos }) : { target: main, gridPos: sel.targetGridPos };
+      let paid = false;
+      const res = LOSim.combat.execute(b, a, skill, mt, {
+        gridPos: sel.targetGridPos, isReserve, isDoubleAction: isDouble, reserve: sel.reserve || null,
+        isCounter, isAssist, assistType: turn.assistType, counterBuff: turn.counterBuff || null, assistFrom: turn.from, assistFromSkillKey: turn.fromSkillKey,
+        payAp: isNormal ? (d) => { paid = true; payAp(d); } : null,
+      });
+      if (res && res.waited && !paid) payAp(C.TURN_POINT_WAIT || 1); // 대상 없음·스킬 사용 불가 등으로 대기가 됨
+      afterExecute(b, a, res, rec);
+      rec.apAfter = a.turnPos;
+      log(b, 'action', rec);
+      return rec;
     }
-    b.actualKey = sel.skillKey;
+    // 대기
+    rec.kind = 'wait'; if (sel.missing) rec.reason = 'no reserved skill';
+    fire(b, TR.WAIT, { owner: a });
+    payAp(C.TURN_POINT_WAIT || 1);
+    b.actualKey = WAIT();
     a.stats.actions++;
+    rec.apAfter = a.turnPos;
     log(b, 'action', rec);
     return rec;
   }
-  // bookkeeping after combat.execute: actual skill key (double action / wait quirks), IsbeAttacked/AttackerAID, derived actions
+  // combat.execute 뒤처리: 실제 스킬 키(재행동 판정용), 피격 표시
   function afterExecute(b, a, res, rec) {
     if (!res) return;
     rec.result = summarize(res);
@@ -767,25 +897,8 @@
     for (const h of res.hits || []) {
       const t = h && h.target;
       if (!t || h.miss) continue;
-      if (h.damage !== 0 || h.shield) { t.flags = t.flags || {}; t.flags.beAttacked = true; t.flags.attackerAid = a.aid; } // Creature.DoDamage 672 / BattleManager 2315
+      if (h.damage !== 0 || h.shield) { t.flags = t.flags || {}; t.flags.beAttacked = true; t.flags.attackerAid = a.aid; }
     }
-    // one derived action per action (counter OR chain/assist); none after a counter/assist (combat returns [])
-    if (res.extraActions && res.extraActions.length) (b.s.extraQueue = b.s.extraQueue || []).push(res.extraActions[0]);
-  }
-  // counter (Counterattack) / assist (AssistTurnInfo) derived action
-  function doExtraAction(b, x) {
-    const a = x.unit;
-    const isCounter = x.type === 'counter';
-    const rec = { type: 'action', round: b.round, wave: b.waveIndex + 1, actor: uref(a), ap: a.turnPos, turnType: x.type,
-      kind: 'skill', skill: x.skill && x.skill.key, target: uref(x.target), gridPos: x.gridPos };
-    b.s.lastActionTurn = { aid: a.aid, creature: a, isCounter, isAssist: !isCounter };
-    const res = LOSim.combat.execute(b, a, x.skill, { target: x.target, gridPos: x.gridPos === undefined ? (x.target ? x.target.gridPos : 255) : x.gridPos },
-      { isCounter, isAssist: !isCounter, counterBuff: x.counterBuff || null, assistFrom: x.from, assistFromSkillKey: x.fromSkillKey, gridPos: x.gridPos });
-    const keep = b.actualKey;
-    afterExecute(b, a, res, rec);
-    b.actualKey = keep; // ActualActionSkillKey belongs to the main action for the double-action check
-    log(b, 'action', rec);
-    return rec;
   }
   function summarize(res) {
     if (!res || typeof res !== 'object') return res;
@@ -797,7 +910,7 @@
   // ------------------------------------------------------------------ wave end (coEndRound)
   function endRound(b) {
     const pcs = characters(b);
-    if (pcs.length > 0) b.clearWave++;
+    if (pcs.length > 0) { b.clearWave++; (b.waveRoundsLog = b.waveRoundsLog || []).push(b.waveRound || 1); } /* 웨이브마다 걸린 라운드(클라 waveClearRound 와 대조) */
     b.reserveSkills.length = 0; // ClearReserveRoundSkill
     lastActionTurnInit(b);
     for (const u of b.units) if (isSum(u) && !u.removed) removeUnit(b, u); // summons collected
@@ -839,6 +952,8 @@
           beginWave(b);
         } else if (ph === 'nextRound') {
           nextRound(b);
+        } else if (ph === 'roundInput') {
+          return { type: 'roundInput', round: b.round, wave: b.waveIndex + 1, units: b.s.roundInput || [] };
         } else if (ph === 'input') {
           // waiting for the UI (see battleStart hook); the confirmed turn's actor is about to act
           const c = b.s.confirmed;
@@ -874,7 +989,7 @@
       totalActions: b.totalActions, rounds: b.totalRounds,
       survivors: pcs.filter(alive).map((u) => u.key),
       hpLeftPct: hpMax > 0 ? Math.round((hpNow / hpMax) * 1000) / 10 : 0,
-      perUnit: b.allUnits.map((u) => ({ key: u.key, name: u.name, team: u.team, dmgDealt: u.stats.dmgDealt, dmgTaken: u.stats.dmgTaken,
+      perUnit: b.allUnits.map((u) => ({ key: u.key, name: u.name, team: u.team, type: u.type, owner: u.owner ? u.owner.key : undefined, dmgDealt: u.stats.dmgDealt, dmgTaken: u.stats.dmgTaken,
         healDone: u.stats.healDone, kills: u.stats.kills, actions: u.stats.actions, alive: alive(u) })),
       waves: b.waves.map((w) => w.groupKey),
       // combat.js counters for code paths where the real client throws (e.g. counter_null = NullReference in coBattleAI)

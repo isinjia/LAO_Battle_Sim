@@ -78,7 +78,7 @@ def main():
             # 연결 폴더는 연결만 끊는다(대상 폴더의 파일은 건드리지 않음)
             os.rmdir(dst) if os.name == 'nt' else dst.unlink()
         dst.mkdir(parents=True, exist_ok=True)
-        keep = {f.name for f in files}
+        keep = set(names)  # 출처에 없어도 목록에 있는 파일은 지우지 않는다(예: tools/build_mob_rigs.py 로 여기서 직접 만든 철충 리그)
         for old in dst.iterdir():
             if old.is_file() and old.name not in keep and old.name != 'index.js':
                 old.unlink()

@@ -108,7 +108,7 @@
       const el = t.el;
       el.classList.toggle('dead', u.hp <= 0);
       el.querySelector('.hp i').style.width = pct(u.hp, u.maxHp) + '%';
-      el.querySelector('.ap i').style.width = pct(u.turnPos, 100) + '%';
+      el.querySelector('.ap i').style.width = pct(u.turnPos, (LOSim.C && LOSim.C.AP_MAX) || 20) + '%'; // 라운드제 AP 0~20
       const tags = [];
       if (has(u, 'STAGE_AP_STOP')) tags.push('<span class="tg bad">행동불가</span>');
       const nb = (u.buffs || []).length;
@@ -125,8 +125,8 @@
   function renderQueue() {
     const b = S.battle;
     const q = b.units.filter((u) => u.hp > 0 && !u.removed && u.type !== 'SUMMON' || (u.type === 'SUMMON' && u.hp > 0 && !u.removed))
-      .map((u) => ({ u, stop: has(u, 'STAGE_AP_STOP'), t: has(u, 'STAGE_AP_STOP') ? Infinity : Math.max(0, 100 - u.turnPos) / Math.max(0.01, speedOf(u)) }))
-      .sort((a, b2) => a.t - b2.t).slice(0, 10);
+      .map((u) => ({ u, stop: has(u, 'STAGE_AP_STOP'), t: has(u, 'STAGE_AP_STOP') ? Infinity : -u.turnPos, sp: speedOf(u) }))
+      .sort((a, b2) => a.t - b2.t || b2.sp - a.sp) /* 라운드제: AP 높은 순, 같으면 속도 순 */.slice(0, 10);
     $('lvQueue').innerHTML = q.map((x) => `<span class="qc ${isFriend(x.u) ? 'ours' : 'theirs'} ${x.stop ? 'stop' : ''}">${esc(unitName(x.u))}</span>`).join('');
   }
   function pop(aid, text, cls) {

@@ -6,7 +6,7 @@
 //   Assets/_Scripts/Manager/BattleManager.cs  GetTargetCount / IsUseSkillPos_Preview / IsSetTarget /
 //       GetTargetAI (both overloads) / SetTarget* / IsProvoke / IsStage_marking / *CellDist / *BuffDist
 //   Assets/_Scripts/CreatureBattle/Character.cs AI()  + BattleManager.AutoCharacter / BattleStart (renewal)
-// Renewal build only (BEFORE_BATTLE_RENEWAL undefined). ROUND_ATTACK_COUNT_MAX = 1.
+// 라운드제(구버전, BEFORE_BATTLE_RENEWAL 정의) 기준. ROUND_ATTACK_COUNT_MAX = 2 (+ACTION_NUMBER_CHANGE).
 //
 // Selection objects (SkillSelectInfo) used in unit.reserveSkillList:
 //   {aid, skillKey, targetAid, targetGridPos}   (targetGridPos 255 = "none", like SkillSelectInfo())
@@ -26,7 +26,15 @@
   const WAIT = () => C.SKILLKEY_WAIT || 'Wait';
   const MOVE = () => C.SKILLKEY_MOVE || 'Move';
   const ACTIVE_ROUND = () => C.ACTIVE_ROUND || 100;
-  const ROUND_ATTACK_COUNT_MAX = 1; // GlobalDefines.cs:496 (renewal)
+  // 라운드제(구버전): GlobalDefines.ROUND_ATTACK_COUNT_MAX = 2, Creature.GetRoundAttackCountMax 는 ACTION_NUMBER_CHANGE 를 더한다(최소 1).
+  const ROUND_ATTACK_COUNT_MAX = (C && C.ROUND_ATTACK_COUNT_MAX) || 2;
+  function roundAttackCountMax(unit) {
+    let n = ROUND_ATTACK_COUNT_MAX;
+    const B = LOSim.buffs, T = LOSim.E.BUFFEFFECT_TYPE.ACTION_NUMBER_CHANGE;
+    if (T !== undefined && B && B.has && B.has(unit, T)) { n = n + Math.trunc(B.value(unit, T)); if (n < 1) n = 1; }
+    return n;
+  }
+  AI.roundAttackCountMax = roundAttackCountMax;
   const TT = E.TARGET_TYPE;
   const ATT = E.ATTACKTARGETTYPE;
   const BT = E.BUFFEFFECT_TYPE;
@@ -108,6 +116,21 @@
   const targetType = (s) => LOSim.num(s.table, 'TargetType');
   const needAP = (s) => LOSim.num(s.levelTable, 'NeedActionPoint');
   AI.needAP = needAP;
+  // DescriptHelper.CalAdjustApActiveSkillValue (BEFORE_BATTLE_RENEWAL): ADJUST_AP_ACTIVE_SKILL_1/2 의 |값| 합만큼 소모 AP 감소, 1~10, 소수 2자리.
+  //   해당 버프가 없으면 원래 NeedActionPoint. 원본은 화면용 적용 버프 목록을 읽는다(여기서는 유닛의 현재 버프).
+  function adjustedAP(unit, s) {
+    const base = needAP(s);
+    const BT = LOSim.E.BUFFEFFECT_TYPE, B = LOSim.buffs;
+    const slot = LOSim.num(s.table, 'SkillSlotType');
+    const t = slot === 1 ? BT.ADJUST_AP_ACTIVE_SKILL_1 : slot === 2 ? BT.ADJUST_AP_ACTIVE_SKILL_2 : undefined;
+    if (t === undefined || !B || !B.list || !unit || !unit.buffs) return base;
+    const bl = B.list(unit, t);
+    if (!bl.length) return base;
+    let sum = 0; for (const b of bl) sum += Math.abs(B.levelValue ? B.levelValue(b) : b.attrValue);
+    let v = base - sum; if (v < 1) v = 1; if (v > 10) v = 10;
+    return Math.round(v * 100) / 100;
+  }
+  AI.adjustedAP = adjustedAP;
   const isSummonSkill = (s) => LOSim.num(s.levelTable, 'IsSummonSkill') === 1;
   function gridRow(s) { return LOSim.T('Table_Grid', LOSim.str(s.levelTable, 'GridIndex')); }
 
@@ -670,7 +693,7 @@
     if (!unit.turnInfo || unit.turnInfo.reserveRound !== battle.round) return;
     const aiKey = unit.aiKey || LOSim.str(unit.table, 'AIKeyString');
     let turnValue = unit.turnPos;
-    let before = ROUND_ATTACK_COUNT_MAX;
+    let before = roundAttackCountMax(unit);
     if (unit.reserveSkillList.length > 0) before = unit.reserveSkillList.length;
     unit.reserveSkillList.length = 0;
     let count = 0;
@@ -691,7 +714,7 @@
         if (ss.skillKey === WAIT() || ss.skillKey === MOVE()) break;
         const s = skillByKey(unit, ss.skillKey);
         if (!s) return;
-        turnValue -= needAP(s);
+        turnValue -= isPC(unit) ? adjustedAP(unit, s) : needAP(s);
         count++;
         if (q.length > before) q.splice(count); // script registered several actions -> keep the first `count`
         if (count === before) break;
@@ -720,14 +743,14 @@
     for (const ss of unit.reserveSkillList.slice()) {
       if (!isActiveSkillKey(ss.skillKey)) return;
       const s = skillByKey(unit, ss.skillKey);
-      if (s && s.levelTable) curTP -= needAP(s);
+      if (s && s.levelTable) curTP -= adjustedAP(unit, s);
     }
-    while (curTP >= ACTIVE_ROUND() && unit.reserveSkillList.length < ROUND_ATTACK_COUNT_MAX) {
+    while (curTP >= ACTIVE_ROUND() && unit.reserveSkillList.length < roundAttackCountMax(unit)) {
       AI.characterAI(battle, unit);
       const last = unit.reserveSkillList[unit.reserveSkillList.length - 1];
       if (!isActiveSkillKey(last.skillKey)) return;
       const s = skillByKey(unit, last.skillKey);
-      if (s && s.levelTable) curTP -= needAP(s);
+      if (s && s.levelTable) curTP -= adjustedAP(unit, s);
       else break; // (C#: skill==null leaves currTurnPos unchanged; count limit still ends the loop)
     }
   };

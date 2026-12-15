@@ -153,8 +153,8 @@
 //    60 STAGE_TROOPERTYPEDMGBONUS_RATIO          267  flag
 //    61 STAGE_ARMOREDTYPEDMGBONUS_RATIO          259  flag
 //    62 STAGE_MOBILITYTYPEDMGBONUS_RATIO         187  flag
-//    63 STAGE_CHARCHANGE_PERMANENT                21  todo - transformation swaps PC info/skills (server PCInfo) -- buff record kept, no swap
-//    64 STAGE_CHARCHANGE_LIMITED                  16  todo - transformation swaps PC info/skills (server PCInfo) -- buff record kept, no swap
+//    63 STAGE_CHARCHANGE_PERMANENT                21  done - 붙으면 스킬을 Matching_Skill_FormChange 짝으로 바꿈(transformSkills), 떨어지면 되돌림
+//    64 STAGE_CHARCHANGE_LIMITED                  16  done - 위와 같음(웨이브 끝에 떨어지면 원래 스킬)
 //    65 STAGE_PHYSICS_DOT                        160  impl
 //    66 STAGE_FIRE_DOT                            95  impl
 //    67 STAGE_ICE_DOT                             37  impl
@@ -260,10 +260,9 @@
 
   // ------------------------------------------------------------------ status table (drives the coverage comment)
   const STATUS = {
-    impl: 'STAT_ATK_VALUE STAT_ATK_RATIO STAT_DEF_VALUE STAT_DEF_RATIO STAT_HP_VALUE STAT_HP_RATIO STAT_RATING_VALUE STAT_RATING_RATIO STAT_CRITICAL_VALUE STAT_CRITICAL_RATIO STAT_AVOID_VALUE STAT_AVOID_RATIO STAT_SPEED_VALUE STAT_SPEED_RATIO STAT_RESFIRE_VALUE STAT_RESFIRE_RATIO STAT_RESICE_VALUE STAT_RESICE_RATIO STAT_RESLIGHTNING_VALUE STAT_RESLIGHTNING_RATIO STAGE_AP_VALUE STAGE_AP_SHIFT STAGE_PHYSICS_DOT STAGE_FIRE_DOT STAGE_ICE_DOT STAGE_LIGHTNING_DOT STAGE_REMOVE_BUFF_ENUM STAGE_PHYSICS_DAMAGE_APPLY STAGE_FIRE_DAMAGE_APPLY STAGE_ICE_DAMAGE_APPLY STAGE_LIGHTNING_DAMAGE_APPLY STAGE_RESURRECT STAGE_REMOVE_BUFF STAGE_REMOVE_DEBUFF STAGE_DEBUFF_RATEUP STAGE_DEBUFF_PERDOWN STAGE_BUFFEFFECTRATE_CHANGE STAGE_REMOVE_BUFF_KEY_ALL_ATTRTYPE STAGE_RESURRECT_RATIO STAGE_REMOVE_ALL_BUFF STAGE_REMOVE_ALL_DEBUFF STAGE_IMMUNITY_DEBUFF STAT_MAXHP_VALUE STAT_MAXHP_RATIO BUFFER_ATK_ATKUP RESFIRE_VALUE_MIN RESICE_VALUE_MIN RESLIGHTNING_VALUE_MIN RESFIRE_VALUE_FIX RESICE_VALUE_FIX RESLIGHTNING_VALUE_FIX RESFIRE_DEBUFF_REVERSE RESICE_DEBUFF_REVERSE RESLIGHTNING_DEBUFF_REVERSE BUFF_DISALLOW REMOVE_BUFF_RESIST DEF_DAMAGE_REDUCE RATIO_DMG_GIVER_MAX_HP RATIO_DMG_GIVER_CURRENT_HP RATIO_DMG_TARGET_MAX_HP RATIO_DMG_TARGET_CURRENT_HP BUFF_DISALLOW_SPECIFIC ENUM_DISALLOW_SPECIFIC STAGE_EXP_UP',
+    impl: 'STAGE_CHARCHANGE_PERMANENT STAGE_CHARCHANGE_LIMITED STAT_ATK_VALUE STAT_ATK_RATIO STAT_DEF_VALUE STAT_DEF_RATIO STAT_HP_VALUE STAT_HP_RATIO STAT_RATING_VALUE STAT_RATING_RATIO STAT_CRITICAL_VALUE STAT_CRITICAL_RATIO STAT_AVOID_VALUE STAT_AVOID_RATIO STAT_SPEED_VALUE STAT_SPEED_RATIO STAT_RESFIRE_VALUE STAT_RESFIRE_RATIO STAT_RESICE_VALUE STAT_RESICE_RATIO STAT_RESLIGHTNING_VALUE STAT_RESLIGHTNING_RATIO STAGE_AP_VALUE STAGE_AP_SHIFT STAGE_PHYSICS_DOT STAGE_FIRE_DOT STAGE_ICE_DOT STAGE_LIGHTNING_DOT STAGE_REMOVE_BUFF_ENUM STAGE_PHYSICS_DAMAGE_APPLY STAGE_FIRE_DAMAGE_APPLY STAGE_ICE_DAMAGE_APPLY STAGE_LIGHTNING_DAMAGE_APPLY STAGE_RESURRECT STAGE_REMOVE_BUFF STAGE_REMOVE_DEBUFF STAGE_DEBUFF_RATEUP STAGE_DEBUFF_PERDOWN STAGE_BUFFEFFECTRATE_CHANGE STAGE_REMOVE_BUFF_KEY_ALL_ATTRTYPE STAGE_RESURRECT_RATIO STAGE_REMOVE_ALL_BUFF STAGE_REMOVE_ALL_DEBUFF STAGE_IMMUNITY_DEBUFF STAT_MAXHP_VALUE STAT_MAXHP_RATIO BUFFER_ATK_ATKUP RESFIRE_VALUE_MIN RESICE_VALUE_MIN RESLIGHTNING_VALUE_MIN RESFIRE_VALUE_FIX RESICE_VALUE_FIX RESLIGHTNING_VALUE_FIX RESFIRE_DEBUFF_REVERSE RESICE_DEBUFF_REVERSE RESLIGHTNING_DEBUFF_REVERSE BUFF_DISALLOW REMOVE_BUFF_RESIST DEF_DAMAGE_REDUCE RATIO_DMG_GIVER_MAX_HP RATIO_DMG_GIVER_CURRENT_HP RATIO_DMG_TARGET_MAX_HP RATIO_DMG_TARGET_CURRENT_HP BUFF_DISALLOW_SPECIFIC ENUM_DISALLOW_SPECIFIC STAGE_EXP_UP',
     flag: 'STAGE_AP_STOP STAGE_REFLECTPHYSICS_RATIO_DEFENDER STAGE_IMMUNESHIELD_TIME STAGE_SHIELD_VALUE STAGE_SHIELD_RATIO STAGE_IMMUNESHIELD_VALUE STAGE_DAMAGEPHYSICS_RATIO STAGE_DAMAGEFIRE_RATIO STAGE_DAMAGEICE_RATIO STAGE_DAMAGELIGHTNING_RATIO STAGE_ADDDAMAGE_RATIO STAGE_BLOCK_LINE STAGE_MOVE_BACK STAGE_MOVE_FRONT STAGE_CRITICAL_NEXTATTACK STAT_RANGE_VALUE STAGE_DEFPIERCE_VALUE STAGE_DEFPIERCE_RATIO STAGE_TROOPERTYPEDMGBONUS_RATIO STAGE_ARMOREDTYPEDMGBONUS_RATIO STAGE_MOBILITYTYPEDMGBONUS_RATIO STAGE_PROVOKE STAGE_BLOCK_ROW STAGE_BLOCK_CHARACTER STAGE_SNARE STAGE_SEAL_SKILL STAGE_DAMAGEAMP_BYHP_ME STAGE_DAMAGEAMP_BYHP_OPP STAGE_DAMAGEPHYSICS_RATIO_INS STAGE_DAMAGEFIRE_RATIO_INS STAGE_DAMAGEICE_RATIO_INS STAGE_DAMAGELIGHTNING_RATIO_INS STAGE_MARKING BARRIER_PIERCE STAT_SKILL_RATIO STAT_RANGE_VALUE_ACTIVE_SKILL_1 STAT_RANGE_VALUE_ACTIVE_SKILL_2 FOCUSED_ATTACK DAMAGE_DISPERSE EVADE_SKILLDMGUP_ME EVADE_SKILLDMGDOWN DEF_SKILLDMGUP_ME DEF_CRTDOWN CURRENT_HP_PIERCEDOWN GUARDPIERCE_APPLY GUARDPIERCE_NO_APPLY WIDE_SKILL_RATIO WIDE_DAMAGE_RATIO STAGE_DOUBLE_ATTACK_RATIO RESIST_CHECK_ATTACK_POWER DEF_DMG_ADD CHAIN_ATTACK_SKILL_1 CHAIN_ATTACK_SKILL_2',
     noop: 'UI_INFO_NEXTENEMY STAGE_THORNS_RATIO STAGE_REFLECTPHYSICS_VALUE STAGE_REFLECTFIRE_VALUE STAGE_REFLECTICE_VALUE STAGE_REFLECTLIGHTNIG_VALUE STAGE_REFLECTFIRE_RATIO_DEFENDER STAGE_REFLECTICE_RATIO_DEFENDER STAGE_REFLECTLIGHTNIG_RATIO_DEFENDER STAGE_SHIELD_VALUE_LIMITED STAGE_SHIELD_RATIO_LIMITED STAGE_DAMAGEPHYSICS_VALUE STAGE_DAMAGEFIRE_VALUE STAGE_DAMAGEICE_VALUE STAGE_DAMAGELIGHTNING_VALUE STAGE_LOCKON01_TIME STAGE_ADDDAMAGE_VALUE STAGE_BLOCK_GRID STAGE_AGRO_VALUE STAGE_GRID_CHANGE STAGE_SUPPORT_ATTACK REMOVE_SUMMON_INSTENV STAGE_ANALYZE STAGE_TOGETHER_ATTACK_ACTIVE_SKILL_1 STAGE_TOGETHER_ATTACK_ACTIVE_SKILL_2 ACTION_NUMBER_CHANGE PROVOKE_ATTACKER DAMAGE_RECOVER_THISROUND SAME_SKILL_HIT_DAMAGE_REDUCE STAGE_SEAL_SKILL_ACTIVE_1 STAGE_SEAL_SKILL_ACTIVE_2 STAGE_SEAL_SKILL_PASSIVE ADD_ROLE_TYPE ADJUST_AP_ACTIVE_SKILL_1 ADJUST_AP_ACTIVE_SKILL_2 ADJUST_COOLTIME_SKILL_1 ADJUST_COOLTIME_SKILL_2 ADJUST_COOLTIME_SKILL_ALL',
-    todo: 'STAGE_CHARCHANGE_PERMANENT STAGE_CHARCHANGE_LIMITED',
   };
   const NOTES = {
     STAT_SPEED_VALUE: 'client case commented out (Creature.cs:5658): no stat change',
@@ -278,8 +277,8 @@
     CHAIN_ATTACK_SKILL_2: 'BattleManager.SetChainAttack (battle.js)', STAGE_SUPPORT_ATTACK: 'only referenced by UI auto-AI condition',
     ADJUST_AP_ACTIVE_SKILL_1: 'only DescriptHelper (text)', ADJUST_AP_ACTIVE_SKILL_2: 'only DescriptHelper (text)',
     UI_INFO_NEXTENEMY: 'UI only', DEF_DAMAGE_REDUCE: 'attrValue = trunc(trunc(caster DEF)*value) at apply; combat reads attrValue',
-    STAGE_CHARCHANGE_PERMANENT: 'transformation swaps PC info/skills (server PCInfo) -- buff record kept, no swap',
-    STAGE_CHARCHANGE_LIMITED: 'transformation swaps PC info/skills (server PCInfo) -- buff record kept, no swap',
+    STAGE_CHARCHANGE_PERMANENT: 'transformSkills(): 스킬을 Matching_Skill_FormChange 짝으로, 떨어지면 원래대로 (Creature.cs:2782, Character.ChangeCharacter)',
+    STAGE_CHARCHANGE_LIMITED: 'transformSkills(): 위와 같음, 웨이브 끝(onWaveEnd)에 떨어지면 원래 스킬',
   };
   const statusOf = {};
   for (const s in STATUS) for (const n of STATUS[s].split(/\s+/)) statusOf[n] = s;
@@ -293,7 +292,8 @@
   const trigName = (t) => (LOSim.Ename && LOSim.Ename.BUFFEFFECT_TRIGGER_TYPE[t]) || String(t);
   const rowOf = (key) => (key && LOSim.T('Table_BuffEffect', key)) || null;
   const rng = (battle) => (battle && battle.rng ? battle.rng() : 0);
-  const isDurationErase = (e) => e === ER.ROUND || e === ER.TURN; // LOEffect.IsDurationEraseType (renewal)
+  // LOEffect.IsDurationEraseType. 라운드제(구버전)는 ROUND 만 지속형이다(개편판은 TURN 도 포함).
+  const isDurationErase = (e) => e === ER.ROUND;
   // ---- 실험 시스템 '버프 지속 시간화'(2026-10-31): 지속형(ROUND/TURN) 버프를 턴 수가 아니라 초(전투 시계)로 센다.
   //  시계는 battle.js 가 AP 게이지가 차는 시간(라운드 전진 시간의 연출 길이)만큼만 돌린다. 연출·입력 대기 중에는 흐르지 않는다.
   //  기절(STAGE_AP_STOP)은 테이블 턴 수와 무관하게 stunSeconds(기본 3초)로 고정하고 보스(MonsterType 2)는 면역.
@@ -386,10 +386,33 @@
     if (i < 0) return false;
     unit.buffs.splice(i, 1);
     if (b.type === BT.STAGE_REFLECTPHYSICS_RATIO_DEFENDER && reason === 'dispel') unit.flags.counterRemoved = true;
+    if (isTransform(b)) transformSkills(battle, unit, false);
     log(battle, { op: 'remove', unit: unit.aid, key: b.key, type: typeName(b.type), id: b.id, reason });
     return true;
   }
   const isTransform = (b) => b.type === BT.STAGE_CHARCHANGE_PERMANENT || b.type === BT.STAGE_CHARCHANGE_LIMITED;
+  // 변신 스킬 바꾸기(Creature.ChangeSkill + Character.ChangeCharacter). 전투원만.
+  //   on: 지금 스킬 목록의 각 스킬을 Matching_Skill_FormChange 짝 스킬(같은 레벨)로. 짝이 없으면 그대로. 확장 스킬은 그대로.
+  //   off: 처음(변신 전) 스킬 목록으로 되돌림.
+  function transformSkills(battle, unit, on) {
+    if (!unit || unit.type !== 'CHARACTER' || !LOSim.stats || !LOSim.stats.makeSkill) return;
+    if (!on) {
+      if (!unit.preTransformSkills) return;
+      unit.skills = unit.preTransformSkills; unit.preTransformSkills = null; unit.transformed = false;
+      log(battle, { op: 'transform', unit: unit.aid, on: false, skills: unit.skills.map((x) => x.key) });
+      return;
+    }
+    if (!unit.preTransformSkills) unit.preTransformSkills = unit.skills.slice();
+    unit.skills = unit.skills.map((sk) => {
+      if (sk.ext) return sk;
+      const to = sk.table ? LOSim.str(sk.table, 'Matching_Skill_FormChange') : '';
+      if (!to || to === '0') return sk;
+      const ns = LOSim.stats.makeSkill(to, sk.level);
+      return ns || sk;
+    });
+    unit.transformed = true;
+    log(battle, { op: 'transform', unit: unit.aid, on: true, skills: unit.skills.map((x) => x.key) });
+  }
   // Common.cs:5645 RemoveBuff_By_BuffAttrType (effectType __MAX__ = all); returns "counter removed"
   function removeByAttrType(battle, unit, attrType, effectType) {
     let counter = false;
@@ -724,7 +747,8 @@
       fromAid: attackerAid, from: attacker, skillKey: !isItem ? skill.key : '', skillLevel, addSkillLevel,
       overlapped: 0, attrValue: 0, attrRate: 0, isItem: !!isItem,
     };
-    if (type === BT.BUFFER_ATK_ATKUP) buff.attrRate = F(buff.from ? buff.from.base[VT.ABS][A.ATK] : 0);
+    // 라운드제(구버전) Creature.cs:2532: 시전자의 현재 공격력(attrValue, 버프 포함) 비례. 개편판은 기본 공격력(baseAttrValue).
+    if (type === BT.BUFFER_ATK_ATKUP) buff.attrRate = F(buff.from ? buff.from.attr[VT.ABS][A.ATK] : 0);
 
     // overlap max (per key or per overlap group)
     const overMax = num(row, 'BuffEffectOverlapMax');
@@ -786,6 +810,9 @@
       if (tm && isDurationErase(eraseType) && leftTurnCount > 0) buff.leftSec = secondsFor(tm, type, leftTurnCount);
       target.buffs.push(buff);
       log(battle, { op: 'apply', unit: target.aid, key: row.Key, slot: sortIndex, type: typeName(type), value: val, left: leftTurnCount, from: attackerAid, lv: skillLevel + addSkillLevel });
+      // 변신: Creature.cs:2782 -- 패시브·아이템·패시브용 효과로 변신 효과가 붙으면 IsTransform 패킷에 Creature.ChangeSkill()
+      // (스킬마다 Matching_Skill_FormChange 짝 스킬로)을 실어 보내고, Character.ChangeCharacter 가 스킬 목록을 통째로 바꾼다.
+      if (isTransform(buff) && (isPassiveSkill || isItem || usePassive)) transformSkills(battle, target, true);
     } else log(battle, { op: 'stack', unit: target.aid, key: row.Key, type: typeName(type), mode: overType === OV.ADDTURN ? 'ADDTURN' : 'OVERLAP' });
     recalc(battle, target);
 
@@ -1082,6 +1109,35 @@
     const an = key ? LOSim.T('Table_Anomaly', key) : null;
     return an ? list(an, 'BuffEffectIndex').map(rowOf).filter(Boolean) : [];
   }
+  // 변화의 성소(외부 전장) 적합 효과: BattleManager.HaveSuitabilityBuffEffect(SuitabilityInfo) —
+  //   BattleRoundManager(BEFORE_BATTLE_RENEWAL) 가 ROUND_START 때 ApplyBuffTriggerList_Sub(isItem=true, ROUND_START, ..., 적합 목록) 로 건다.
+  //   대상: 효과의 대상 종류가 아군 쪽이면 전투원 중 그 부대(Table_TroopCategory.Squad_Member) 구성원만(Squad_All=1 이면 전원),
+  //   전체 대상이면 그 구성원 + 적 전원, 적 쪽이면 적 전원. 각 대상 자신이 건 아이템 효과(효과 레벨 = BuffEffectLV).
+  function suitInfos(battle) {
+    if (battle._suit !== undefined) return battle._suit;
+    const out = [];
+    if (battle.mode === 'ew' && battle.stage) {
+      for (const g of list(battle.stage, 'SuitabilityGroup')) {
+        const s = LOSim.T('Table_SuitabilityEW', g); if (!s) continue;
+        const row = rowOf(str(s, 'BuffEffectIndex')); if (!row) continue;
+        const keys = new Set(); for (const q of list(s, 'Squad_Key')) { const t = LOSim.T('Table_TroopCategory', q); for (const k of (t && t.Squad_Member) || []) keys.add(k); }
+        for (const k of list(s, 'CharIndexString')) keys.add(k);
+        out.push({ row, lv: num(s, 'BuffEffectLV', 1) || 1, all: num(s, 'Squad_All') === 1, keys });
+      }
+    }
+    return (battle._suit = out);
+  }
+  function applySuitability(battle) {
+    const infos = suitInfos(battle); if (!infos.length) return;
+    for (const info of infos) {
+      // 구버전 ApplyBuffTriggerList_Sub(적합 목록)는 효과의 발동 종류로 거르지 않는다(부를 때 ROUND_START 로 건다)
+      const tt = num(info.row, 'BuffEffectTargetType');
+      const pcs = allUnits(battle).filter((u) => u.type === 'CHARACTER' && alive(u) && (info.all || info.keys.has(u.key)));
+      const mobs = allUnits(battle).filter((u) => u.type === 'MONSTER' && alive(u));
+      const targets = tt === TT.ENEMY_GRID || tt === TT.ENEMY_ALL ? mobs : tt === TT.ALL_UNIT || tt === TT.ALL_GRID ? pcs.concat(mobs) : tt === TT.OUR_GRID || tt === TT.OUR_ALL ? pcs : []; // SELF 등은 대상 목록이 비어 걸리지 않음(클라와 같음)
+      for (const u of targets) applyBuff(battle, u, true, null, null, TR.ROUND_START, info.row, u, info.lv);
+    }
+  }
   // ApplyPriorityAnomalyBuffs: every anomaly row (any trigger type) through each live creature, attacker = ANOMALY
   function applyAnomaly(battle) {
     const rows = anomalyRows(battle);
@@ -1097,6 +1153,8 @@
 
   // ------------------------------------------------------------------ LastBuffCheck (renewal) -- retry failed buffs
   function lastBuffCheck(battle, opt) {
+    // 라운드제(구버전) 클라이언트는 모든 호출 지점에서 BEFORE_BATTLE_RENEWAL 분기(실패 효과를 ROUND_START 로 재적용)를 쓴다.
+    if (!(LOSim.C && LOSim.C.RENEWAL)) return lastBuffCheckLegacy(battle);
     opt = opt || {};
     const st = state(battle);
     const anomaly = new Set(anomalyRows(battle));
@@ -1157,17 +1215,16 @@
     const back = b.attrValue;
     b.attrValue = F(levelValue(b));
     switch (b.type) {
+      // 라운드제(구버전) Creature.DoBuffEffectTypeBuff: 상한 없이 더하고, 라운드 시작 발동이 아닐 때만 0 아래를 0으로 맞춘다.
       case BT.STAGE_AP_VALUE: {
         const ap = b.attrValue;
-        unit.turnPos = Math.min(ACTIVE_ROUND, Math.max(0, unit.turnPos + ap));
-        if (unit.flags.apTracking) unit.flags.apCarry = Math.min(ACTIVE_ROUND, Math.max(0, (unit.flags.apCarry || 0) + ap));
+        unit.turnPos = Math.fround(unit.turnPos + ap);
+        if (unit.turnPos < 0 && b.triggerType !== TR.ROUND_START) unit.turnPos = 0;
         log(battle, { op: 'ap', unit: unit.aid, delta: ap, turnPos: unit.turnPos, key: b.key });
         break;
       }
-      case BT.STAGE_AP_SHIFT:
-        unit.turnPos = Math.min(ACTIVE_ROUND, Math.max(0, b.attrValue));
-        if (unit.flags.apTracking) unit.flags.apCarry = unit.turnPos;
-        b.attrValue = unit.turnPos;
+      case BT.STAGE_AP_SHIFT: // 행동력 수치 지정(절대값), 보정 없음
+        unit.turnPos = Math.fround(b.attrValue);
         log(battle, { op: 'ap', unit: unit.aid, set: unit.turnPos, key: b.key });
         break;
       case BT.STAGE_AP_STOP: break;
@@ -1337,6 +1394,51 @@
     for (const u of sortedUnits(battle)) if (alive(u)) triggerOwner(battle, u, TR.ROUND_START, { attacker: u });
     lastBuffCheck(battle, { isRoundStart: true });
   }
+  // ---- 라운드제(구버전) 훅 ----------------------------------------------------------------------
+  // coNextRound(구버전) 의 유닛별 지속 차감: 모든 버프에 LOEffect.reduceBuffTurns() (ROUND 만 1 감소, 1 미만이면 제거).
+  function reduceRoundDurations(battle, unit) {
+    if (!unit || !unit.buffs) return;
+    for (const b of unit.buffs.slice()) {
+      if (!unit.buffs.includes(b)) continue;
+      if (isDurationErase(b.eraseType)) {
+        --b.left;
+        if (b.left < 1) removeBuff(battle, unit, b, 'expired');
+      }
+    }
+  }
+  // coNextRound(구버전) 의 버프 부분: ListCreature 순서대로 ROUND_START 발동 -> LastBuffCheck -> 전원 UpdateAttr/UpdateBuff.
+  function onRoundStartLegacy(battle, list) {
+    applySuitability(battle); // 변화의 성소 적합 효과(BEFORE_BATTLE_RENEWAL: 라운드 시작 버프 앞)
+    for (const u of list) if (alive(u)) triggerOwner(battle, u, TR.ROUND_START, { attacker: u });
+    lastBuffCheckLegacy(battle);
+    for (const u of allUnits(battle)) { recalc(battle, u); updateBuff(battle, u); }
+  }
+  // BattleRoundManager.LastBuffCheck (BEFORE_BATTLE_RENEWAL 분기): 실패한 효과를 발동 종류와 관계없이 ROUND_START 로 재적용한다.
+  // 실패 목록이 줄지 않으면 멈춘다(원본의 nCount 안전장치와 같은 뜻).
+  function lastBuffCheckLegacy(battle) {
+    const st = state(battle);
+    let n = 0; for (const s of st.failed.values()) n += s.size;
+    while (n > 0 && st.failed.size > 0) {
+      let applied = 0;
+      for (const [owner, set] of Array.from(st.failed.entries())) {
+        if (!alive(owner)) continue;
+        if (owner.type === 'SUMMON' && !isSummonAutopilot(owner)) continue;
+        const rows = Array.from(set);
+        const n0 = owner.buffs.length;
+        applyTriggerSub(battle, owner, false, TR.ROUND_START, null, null, owner, rows, null, true);
+        applied += Math.max(0, owner.buffs.length - n0);
+        updateBuff(battle, owner);
+      }
+      let left = 0; for (const s of st.failed.values()) left += s.size;
+      if (applied === 0 || left === n) break;
+      n--;
+    }
+    st.failed.clear();
+    st.suc.clear();
+  }
+  // OnChangeRound(구버전): ListCreature 전원에게 지속 피해.
+  function applyDotAll(battle, list) { for (const u of list) if (alive(u)) applyDot(battle, u); }
+
   // Per-unit part of OnGameStart: ALWAYS, COMBAT_START, GRID_NO, FRIENDLY, ENEMY (passive skills + equipment).
   function applyEquipAndPassives(battle, unit) {
     const all = allUnits(battle);
@@ -1363,6 +1465,7 @@
     if (ti >= 0 && ti < units.length - 1) { const t = units[ti]; units[ti] = units[units.length - 1]; units[units.length - 1] = t; }
     applyAnomaly(battle);
     for (const u of units) applyEquipAndPassives(battle, u);
+    applySuitability(battle); // 변화의 성소 적합 효과(게임 시작 때도 ROUND_START 로)
     for (const u of sortedUnits(battle)) if (alive(u)) triggerOwner(battle, u, TR.ROUND_START, { attacker: u });
     lastBuffCheck(battle, { isRoundStart: true });
     for (const u of units) updateBuff(battle, u);
@@ -1526,6 +1629,8 @@
     // hooks for combat.js / battle.js
     triggerOwner, updateBuff, updateAll, removeRoundZero, lastBuffCheck, onHit, onAllyHit, afterSkill, onDeath, onUnitRemoved,
     eraseTrigger, consumeAttackPassiveCounts, consumeShieldCount, removeStack, applyDot, buffDamage, tickTime, isBossUnit,
+    // 라운드제(구버전)
+    reduceRoundDurations, onRoundStartLegacy, lastBuffCheckLegacy, applyDotAll,
     // internals exposed for tests / tooling
     _checkTriggerApplyCondition: checkTriggerApplyCondition, _isGridInPos: isGridInPos, _applyBuff: applyBuff,
     STATUS: statusOf, NOTES, ANOMALY_AID,

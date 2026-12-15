@@ -131,11 +131,53 @@ td.n, th.n { text-align: right; }
 .th .why { color: var(--ink-2); font-size: 11px; margin-top: 2px; white-space: pre-wrap; } .th .res { font-size: 11px; margin-top: 2px; } .th .k { color: #ffb22e; font-weight: 700; } .th .cmp { color: var(--pv); font-size: 11px; margin-top: 2px; }
 .th-ours { border-left-color: var(--win); } .th-theirs { border-left-color: var(--lose); } .th-stage { border-left-color: var(--ink-3); } .th-sys { border-left-color: var(--pv); background: #2a3340; } .th-issue { border-left-color: var(--warn); background: #403a2a; }
 .th .ok { color: var(--win); } .th .bad { color: var(--lose); } .th .warn { color: var(--warn); }
+/* 대문(V1.50): 원작 로비 배경 + 라스트오리진 로고 + 큰 모드 카드 2장 */
+#lobby { position: fixed; inset: 0; z-index: 5000; overflow: hidden; background: #07090c url(ui/lobby/bg.jpg) center bottom / cover no-repeat; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4.5vh; user-select: none; }
+#lobby::before { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(5,7,10,.8) 0%, rgba(5,7,10,.25) 45%, rgba(5,7,10,.6) 100%); pointer-events: none; }
+#lobby > * { position: relative; }
+.lb-head { display: flex; flex-direction: column; align-items: center; gap: 1.2vh; }
+.lb-logo { width: min(520px, 38vw); filter: drop-shadow(0 4px 18px rgba(0,0,0,.8)); }
+.lb-sub { display: flex; align-items: center; gap: 12px; color: #f7c105; font-weight: 700; font-size: clamp(14px, 1.5vw, 22px); letter-spacing: .12em; }
+.lb-sub::before, .lb-sub::after { content: ""; width: 56px; height: 2px; background: linear-gradient(90deg, transparent, #f7c105); }
+.lb-sub::after { transform: scaleX(-1); }
+.lb-cards { display: flex; gap: 1.6vw; }
+.lb-card { --cut: 34px; position: relative; width: min(22vw, 400px); aspect-ratio: 1.4; padding: 3px; background: linear-gradient(135deg, #f7c105, #6b5410 40%, #2a2f36 60%, #f7c105); clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut)); cursor: pointer; border: 0; transition: transform .18s ease, filter .18s ease; filter: drop-shadow(0 10px 24px rgba(0,0,0,.6)); }
+.lb-card:hover { transform: translateY(-6px); filter: drop-shadow(0 0 22px rgba(247,193,5,.45)); }
+.lb-card:active { transform: translateY(-2px) scale(.99); }
+.lb-card .in { position: absolute; inset: 3px; overflow: hidden; clip-path: polygon(calc(var(--cut) - 2px) 0, 100% 0, 100% calc(100% - var(--cut) + 2px), calc(100% - var(--cut) + 2px) 100%, 0 100%, 0 calc(var(--cut) - 2px)); background: #0b0f14; }
+.lb-card img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .35s ease; }
+.lb-card:hover img { transform: scale(1.05); }
+.lb-card .shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,0) 45%, rgba(4,6,9,.92) 100%); }
+.lb-card .no { position: absolute; left: 22px; top: 10px; font-size: clamp(30px, 3.4vw, 54px); font-weight: 900; font-style: italic; color: rgba(255,255,255,.85); text-shadow: 0 2px 8px #000; }
+.lb-card .ttl { position: absolute; left: 26px; right: 26px; bottom: 18px; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; }
+.lb-card .ttl b { font-size: clamp(22px, 2.6vw, 40px); font-weight: 900; color: #fff; text-shadow: 0 2px 10px #000; }
+.lb-card .ttl i { font-style: normal; font-weight: 700; font-size: clamp(11px, 1vw, 15px); letter-spacing: .18em; color: #f7c105; }
+.lb-card .go { position: absolute; right: 22px; bottom: 22px; width: 54px; height: 54px; background: #f7c105; clip-path: polygon(0 0, 100% 50%, 0 100%, 18% 50%); opacity: .9; transition: transform .18s; }
+.lb-card:hover .go { transform: translateX(6px); }
+#lobby .lb-card:disabled { opacity: 1; cursor: progress; filter: grayscale(.7) brightness(.6); transform: none; }
+#lobby .lb-foot { position: absolute; left: 0; right: 0; bottom: 14px; display: flex; justify-content: space-between; padding: 0 22px; color: rgba(220,228,236,.6); font-size: 13px; }
+.lb-foot .v { color: #f7c105; font-weight: 700; }
+/* 코드 테스트 모드: 편성 화면을 전체 화면으로 */
+#codeMode, #extraMode { position: fixed; inset: 0; z-index: 4000; background: #05080c; }
+#btnLobby { font-weight: 700; color: #f7c105; border-color: #6b5410; }
 </style>
 </head>
 <body>
+<div id="lobby">
+  <div class="lb-head"><img class="lb-logo" src="ui/lobby/logo.png" alt="라스트오리진"><div class="lb-sub">전투 시스템 실험 시뮬레이터</div></div>
+  <div class="lb-cards">
+    <button class="lb-card" id="modeBattle" disabled title="전투 시뮬레이션"><span class="in"><img src="ui/lobby/card_battle.jpg" alt=""><span class="shade"></span><span class="no">01</span><span class="ttl"><i>BATTLE SIMULATION</i><b>전투 시뮬레이션</b></span><span class="go"></span></span></button>
+    <button class="lb-card" id="modeCode" disabled title="코드 테스트"><span class="in"><img src="ui/lobby/card_code.jpg" alt=""><span class="shade"></span><span class="no">02</span><span class="ttl"><i>CODE TEST</i><b>코드 테스트</b></span><span class="go"></span></span></button>
+    <button class="lb-card" id="modeEquip" disabled title="장비 도감"><span class="in"><img src="ui/lobby/card_equip.jpg" alt=""><span class="shade"></span><span class="no">03</span><span class="ttl"><i>EQUIPMENT BOOK</i><b>장비 도감</b></span><span class="go"></span></span></button>
+    <button class="lb-card" id="modeReport" disabled title="배틀 리포트"><span class="in"><img src="ui/lobby/card_report.jpg" alt=""><span class="shade"></span><span class="no">04</span><span class="ttl"><i>BATTLE REPORT</i><b>배틀 리포트</b></span><span class="go"></span></span></button>
+  </div>
+  <div class="lb-foot"><span id="lobbyStatus">자료 불러오는 중…</span><span class="v" id="lobbyVer"></span></div>
+</div>
+<div id="codeMode" hidden></div>
+<div id="extraMode" hidden></div>
 <div id="app">
 <div id="menubar">
+  <button id="btnLobby" class="topbtn" title="대문(모드 선택)으로 돌아가기">◀ 대문</button>
   <span class="brand">전투 시스템 실험 시뮬레이터</span>
   <div class="menu" id="menuWin"><button>창 ▾</button><div class="dropdown" id="winMenu"></div></div>
   <div class="menu" id="menuLayout"><button>레이아웃 ▾</button><div class="dropdown"><button class="menu-item" id="layoutReset">기본 배치로 되돌리기</button><button class="menu-item" id="layoutScene">씬 창을 화면에 맞추기</button></div></div>
@@ -150,13 +192,81 @@ td.n, th.n { text-align: right; }
 <script src="https://cdn.jsdelivr.net/npm/fengari-web@0.1.4/dist/fengari-web.js"></script>
 <script>
 // 브라우저가 예전 스크립트를 캐시해 쓰지 않도록 매번 다른 버전 값을 붙여 읽는다(순서 유지)
-(function () { const v = Date.now(); for (const f of ["sandbox-pack.js", "sandbox-view.js", "engine/enums.js", "engine/core.js", "engine/stats.js", "engine/buffs.js", "engine/combat.js", "engine/ai.js", "engine/battle.js", "sd/sd.js", "sd/chars/index.js", "sd/charmap.js", "sandbox-sd.js", "sandbox-core.js", "sandbox-help.js", "sandbox-wm.js", "sandbox-ui.js", "sandbox-detail.js", "sandbox-scene.js", "sandbox-panels.js"]) document.write('<script src="' + f + '?v=' + v + '"><\/script>'); })();
+(function () { const v = Date.now(); for (const f of ["sandbox-pack.js", "sandbox-view.js", "engine/enums.js", "engine/core.js", "engine/stats.js", "engine/buffs.js", "engine/combat.js", "engine/ai.js", "engine/battle.js", "sd/sd.js", "sd/chars/index.js", "sd/charmap.js", "sandbox-sd.js", "sandbox-core.js", "sandbox-help.js", "sandbox-wm.js", "sandbox-ui.js", "sandbox-detail.js", "sandbox-scene.js", "sandbox-panels.js", "sandbox-squad.js", "sandbox-squad-mock.js", "sandbox-equip.js", "sandbox-report.js"]) document.write('<script src="' + f + '?v=' + v + '"><\/script>'); })();
 </script>
 <script>
 (async function () {
   const C = window.CORE, $ = (id) => document.getElementById(id);
   const setStatus = (t) => { $('status').textContent = t; };
   C.on('status', setStatus);
+  // 대문(V1.50): 처음엔 대문부터. V1.54 부터 주소 끝으로 모드에 바로 들어가는 기능은 없앴다(새로고침하면 늘 대문).
+  const lobby = $('lobby'), codeHost = $('codeMode'), extraHost = $('extraMode');
+  $('lobbyVer').textContent = HELP.VERSION;
+  // 새로고침(F5)·주소로 열기는 언제나 대문부터(V1.54). 모드는 주소에 남기지 않고, 예전 주소 끝(#report 등)이 붙어 와도 지운다.
+  const PATH = () => location.pathname + location.search;
+  const go = () => { if (location.hash) history.replaceState(null, '', PATH()); };
+  const showLobby = () => { if (window.SQUAD && SQUAD.alone) SQUAD.dock(); codeHost.hidden = true; extraHost.hidden = true; extraHost.innerHTML = ''; lobby.hidden = false; go(); };
+  const enterBattle = (nav) => { if (window.SQUAD && SQUAD.alone) SQUAD.dock(); codeHost.hidden = true; extraHost.hidden = true; extraHost.innerHTML = ''; lobby.hidden = true; go(); };
+  // 장비 도감·배틀 리포트(V1.54): 전체 화면 칸 하나에 그 목업을 띄운다. 뒤로 가기는 대문으로
+  const enterExtra = (mod, hash, nav) => { if (window.SQUAD && SQUAD.alone) SQUAD.dock(); codeHost.hidden = true; lobby.hidden = true; extraHost.innerHTML = ''; extraHost.hidden = false; mod.enter(extraHost, () => showLobby()); go(); };
+  const enterEquip = (nav) => window.EQUIP && enterExtra(EQUIP, '#equip', nav === true), enterReport = (nav) => window.REPORT && enterExtra(REPORT, '#report', nav === true);
+  const enterCode = (nav) => { if (WM.wins.squad && !WM.wins.squad.hidden) WM.hide(WM.wins.squad); extraHost.hidden = true; extraHost.innerHTML = ''; lobby.hidden = true; codeHost.hidden = false; SQUAD.standalone(codeHost, () => showLobby()); go(); };
+  $('modeBattle').addEventListener('click', () => enterBattle());
+  $('modeCode').addEventListener('click', () => enterCode());
+  $('modeEquip').addEventListener('click', () => enterEquip()); $('modeReport').addEventListener('click', () => enterReport());
+  $('btnLobby').addEventListener('click', () => showLobby());
+  // ESC(V1.54): 맨 위 창·팝업을 하나씩 닫는다. 입력 칸에 커서가 있어도 동작.
+  //  대문: 무반응. 배틀 리포트: 무시(전투 결과 상세 창은 닫히지 않고, 대문으로는 뒤로 버튼으로만).
+  //  장비 도감·코드 테스트: 떠 있는 것을 닫고, 더 닫을 게 없으면 대문으로.
+  //  전투 시뮬레이션: 되돌리기 선택 바(취소와 같음) → 캐릭터 상세 정보창 → 맨 위의 떠 있는 창(스쿼드 편성 · 도움말 · 패치노트, 편성 창은 안쪽 팝업부터).
+  //  전투 화면·실험 시스템·행동 기록 같은 작업 창은 ESC 로 닫지 않는다.
+  const POPUP_WINS = ['squad', 'help', 'notes'];
+  function onEscape() {
+    if (!lobby.hidden) return;
+    if (!extraHost.hidden) {
+      if (window.REPORT && REPORT.el && extraHost.contains(REPORT.el)) return;
+      if (window.EQUIP && EQUIP.el && extraHost.contains(EQUIP.el)) { if (!EQUIP.escape()) showLobby(); }
+      return;
+    }
+    if (!codeHost.hidden) { if (!SQUAD.escape()) showLobby(); return; }
+    if (C.S.rw) { C.rwClose(); return; }
+    if (window.DETAIL && DETAIL.unit) { DETAIL.close(); return; }
+    const top = POPUP_WINS.map((id) => WM.wins[id]).filter((w) => w && !w.hidden).sort((a, b) => (+b.el.style.zIndex || 0) - (+a.el.style.zIndex || 0))[0];
+    if (!top) return;
+    if (top === WM.wins.squad && !top.min && SQUAD.escape()) return;
+    WM.hide(top);
+  }
+  document.addEventListener('keydown', (ev) => { if (ev.key !== 'Escape' || ev.repeat) return; ev.preventDefault(); onEscape(); }, true);
+  // 누른 채 끌기(V1.54, 모바일 방식): 글로 된 목록(도움말·패치노트·행동 기록 같은 창 안 내용)을 마우스로 눌러 끌면 넘어가고,
+  //  놓으면 관성으로 미끄러진다. 터치는 브라우저가 원래 이렇게 넘긴다. 10px 넘게 움직였으면 그 뒤의 누름(클릭)은 버린다.
+  //  입력 칸·선택 상자·그림판(캔버스)·창 제목 줄에서는 하지 않는다.
+  {
+    const scroller = (el) => { for (let e = el; e && e !== document.body; e = e.parentElement) { const o = getComputedStyle(e).overflowY; if ((o === 'auto' || o === 'scroll') && e.scrollHeight > e.clientHeight + 2) return e; } return null; };
+    let d = null, eat = false, fl = 0;
+    document.addEventListener('pointerdown', (ev) => {
+      if (fl) { cancelAnimationFrame(fl); fl = 0; }
+      d = null; if (ev.pointerType !== 'mouse' || ev.button !== 0) return;
+      if (ev.target.closest('input, select, textarea, canvas, .win-title, [contenteditable]')) return;
+      const el = scroller(ev.target); if (el) d = { el, y: ev.clientY, x: ev.clientX, s0: el.scrollTop, moved: false, trail: [{ y: ev.clientY, t: performance.now() }] };
+    }, true);
+    document.addEventListener('pointermove', (ev) => {
+      if (!d) return;
+      if (!d.moved && Math.hypot(ev.clientX - d.x, ev.clientY - d.y) > 10) { d.moved = true; document.body.style.userSelect = 'none'; const sel = getSelection(); if (sel) sel.removeAllRanges(); }
+      if (!d.moved) return;
+      const now = performance.now(); d.trail.push({ y: ev.clientY, t: now }); while (d.trail.length > 2 && now - d.trail[0].t > 100) d.trail.shift();
+      d.el.scrollTop = d.s0 - (ev.clientY - d.y);
+    }, true);
+    document.addEventListener('pointerup', () => {
+      const x = d; d = null; if (!x || !x.moved) return;
+      document.body.style.userSelect = ''; eat = true; setTimeout(() => { eat = false; }, 0);
+      const a = x.trail[0], b = x.trail[x.trail.length - 1], dt = b.t - a.t; let v = dt > 0 && performance.now() - b.t < 80 ? -(b.y - a.y) / dt : 0;
+      if (Math.abs(v) < 0.05) return; let last = performance.now();
+      const step = (now) => { const t = Math.min(40, now - last); last = now; v *= Math.pow(0.996, t); const s0 = x.el.scrollTop; x.el.scrollTop = s0 + v * t; fl = Math.abs(v) < 0.02 || x.el.scrollTop === s0 ? 0 : requestAnimationFrame(step); };
+      fl = requestAnimationFrame(step);
+    }, true);
+    document.addEventListener('click', (ev) => { if (eat) { eat = false; ev.stopPropagation(); ev.preventDefault(); } }, true);
+  }
+  window.LOBBY = { show: showLobby, battle: enterBattle, code: enterCode, equip: enterEquip, report: enterReport };
   // 메뉴
   document.querySelectorAll('#menubar .menu > button').forEach((b) => b.addEventListener('click', (ev) => { const m = b.parentElement; const open = m.classList.contains('open'); document.querySelectorAll('#menubar .menu').forEach((x) => x.classList.remove('open')); if (!open) m.classList.add('open'); ev.stopPropagation(); }));
   document.addEventListener('click', () => document.querySelectorAll('#menubar .menu').forEach((x) => x.classList.remove('open')));
@@ -169,8 +279,8 @@ td.n, th.n { text-align: right; }
   $('helpMenu').innerHTML = HELP.TOPICS.map((t) => `<button class="menu-item" data-help="${t.id}">${t.name}</button>`).join('');
   $('layoutReset').addEventListener('click', () => WM.resetLayout());
   $('layoutScene').addEventListener('click', () => { const w = WM.wins.scene; w.x = 0; w.y = 0; w.w = Math.max(640, $('workspace').clientWidth - 380); w.h = Math.max(360, Math.round(w.w * 9 / 16) + 30); w.scale = 1; WM.apply(w); WM.save(); });
-  try { await C.load(); await UI.load(); } catch (e) { console.error(e); setStatus('전투 자료를 불러오지 못했습니다. 다시 실행해 주세요.'); return; }
-  if (window.DETAIL) DETAIL.setNewType(C.sysOn('skillIcons')); // 정보창 효과 목록 방식은 저장된 실험 설정(체력 막대 밑 버프 표기2)을 따른다
+  try { await C.load(); await UI.load(); } catch (e) { console.error(e); setStatus('전투 자료를 불러오지 못했습니다. 다시 실행해 주세요.'); $('lobbyStatus').textContent = '전투 자료를 불러오지 못했습니다. 다시 실행해 주세요.'; return; }
+  if (window.DETAIL) DETAIL.setNewType(C.sysOn('buffView2')); // 정보창 효과 목록 방식은 저장된 실험 설정(버프 보기2)을 따른다
   const ws = $('workspace'), WW = ws.clientWidth, WH = ws.clientHeight;
   const sceneW = Math.max(640, WW - 380), sceneH = Math.min(WH - 270, Math.round(sceneW * 9 / 16) + 30);
   // 창들
@@ -183,16 +293,20 @@ td.n, th.n { text-align: right; }
   zoomBox.querySelector('input').addEventListener('input', (e) => { SCENE.zoom = +e.target.value / 100; zoomBox.querySelector('b').textContent = e.target.value + '%'; SCENE.fit(); });
   const mk = (id, title, x, y, w, h, fill, extra) => { const el = document.createElement('div'); const win = WM.create(Object.assign({ id, title, x, y, w, h, content: el }, extra || {})); fill(el); return win; };
   mk('systems', '실험 시스템', sceneW + 8, 0, WW - sceneW - 10, Math.round(WH * 0.55), (el) => PANELS.renderSystems(el));
-  mk('setup', '배치 · 전투 옵션', sceneW + 8, Math.round(WH * 0.55) + 6, WW - sceneW - 10, WH - Math.round(WH * 0.55) - 8, (el) => { PANELS.renderSetup(el); C.on('battle', () => { const b = el.querySelector('#btnStart'); if (b) b.textContent = C.S.battle ? '다시 시작' : '전투 시작'; const st = el.querySelector('#btnStep'); if (st) st.disabled = !C.S.battle || !!C.S.battle.result || C.S.playing; const pl = el.querySelector('#btnPlay'); if (pl) { pl.disabled = !C.S.battle || !!C.S.battle.result; pl.textContent = C.S.playing ? '일시 정지' : '자동 진행'; } const rs = el.querySelector('#btnReset'); if (rs) rs.disabled = !C.S.battle; }); });
+  mk('setup', '배치 · 전투 옵션', sceneW + 8, Math.round(WH * 0.55) + 6, WW - sceneW - 10, WH - Math.round(WH * 0.55) - 8, (el) => { PANELS.renderSetup(el); C.on('squad', () => PANELS.renderSetup(el)); C.on('battle', () => { const b = el.querySelector('#btnStart'); if (b) b.textContent = C.S.battle ? '다시 시작' : '전투 시작'; const st = el.querySelector('#btnStep'); if (st) st.disabled = !C.S.battle || !!C.S.battle.result || C.S.playing; const pl = el.querySelector('#btnPlay'); if (pl) { pl.disabled = !C.S.battle || !!C.S.battle.result; pl.textContent = C.S.playing ? '일시 정지' : '자동 진행'; } const rs = el.querySelector('#btnReset'); if (rs) rs.disabled = !C.S.battle; }); });
   mk('log', '행동 기록', 0, sceneH + 6, Math.round(sceneW * 0.36), WH - sceneH - 8, (el) => PANELS.renderLog(el));
   mk('intents', '적의 다음 행동', Math.round(sceneW * 0.36) + 6, sceneH + 6, Math.round(sceneW * 0.32) - 6, WH - sceneH - 8, (el) => PANELS.renderIntents(el));
   mk('inspector', '선택 정보', Math.round(sceneW * 0.68) + 6, sceneH + 6, Math.max(240, sceneW - Math.round(sceneW * 0.68) - 6), Math.max(200, WH - sceneH - 8), (el) => PANELS.renderInspector(el));
+  // 스쿼드 편성 화면 목업(V1.49): 처음에는 닫혀 있고, 배치 창의 "편성 화면" 버튼이나 위 메뉴 "창"에서 연다.
+  { const qw = Math.min(1280, Math.max(720, Math.round(WW * 0.7))), qh = Math.round(qw * 9 / 16) + 30; mk('squad', '스쿼드 편성', Math.round((WW - qw) / 2), Math.max(0, Math.round((WH - qh) / 2)), qw, qh, (el) => SQUAD.mount(el), { hidden: true, scalable: false, minW: 480, minH: 300 }); }
   // 도움말 창: 처음에는 닫혀 있고, 창마다 있는 ? 버튼이나 위 메뉴 "도움말", F1 로 연다.
   { const hw = Math.min(720, Math.max(520, Math.round(WW * 0.45))), hh = Math.min(620, Math.max(400, Math.round(WH * 0.7))); mk('help', '도움말', Math.round((WW - hw) / 2), Math.round((WH - hh) / 2), hw, hh, (el) => HELP.mount(el), { hidden: true, minW: 420, minH: 260 }); }
   { const nw = Math.min(640, Math.max(460, Math.round(WW * 0.4))), nh = Math.min(560, Math.max(360, Math.round(WH * 0.6))); mk('notes', '패치노트 ' + HELP.VERSION, Math.round((WW - nw) / 2) + 24, Math.round((WH - nh) / 2) + 24, nw, nh, (el) => HELP.mountNotes(el), { hidden: true, minW: 380, minH: 220 }); }
   SCENE.mount(sceneEl);
   new ResizeObserver(() => SCENE.fit()).observe(sceneEl);
   setStatus('');
+  $('lobbyStatus').textContent = '모드를 고르세요'; $('modeBattle').disabled = false; $('modeCode').disabled = false; $('modeEquip').disabled = !window.EQUIP; $('modeReport').disabled = !window.REPORT;
+  go(); // 대문부터 시작
   if (window.SDL) SDL.init().then((ok) => { if (!ok) setStatus('캐릭터 이미지를 불러오지 못했습니다. 다시 실행해 주세요.'); });
 })();
 </script>

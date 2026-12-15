@@ -31,6 +31,9 @@
   // ---------------------------------------------------------------- 배치·전투 옵션 창
   function renderSetup(el) {
     const st = C.setup, S = C.S;
+    // 적은 1-5 첫 웨이브로 고정(V1.54, 구스테이지 고르기 없앰). 다른 도구가 주소로 넘긴 배치는 그대로 둔다
+    C.useFixedStage();
+    const onPick = !C.urlSetupApplied();
     const grid = (ally) => {
       const data = ally ? st.ally : st.enemy, sel = ally ? P.selA : P.selE;
       let h = `<div class="grid9"><div class="lbl">${(ally ? COLS_ALLY : COLS_ENEMY).map((c) => `<span>${c}</span>`).join('')}</div>`;
@@ -54,20 +57,13 @@
     el.innerHTML = `
       <div class="row"><button class="primary" id="btnStart" title="현재 편성으로 새 전투를 시작합니다">${S.battle ? '다시 시작' : '전투 시작'}</button><button id="btnStep" title="유닛 한 명의 행동을 한 번 실행합니다 (아군 입력 대기 중이면 자동 전투가 대신 고름)" ${!S.battle || S.battle.result || S.playing ? 'disabled' : ''}>다음 행동</button><button id="btnPlay" title="연출 시간에 맞춰 행동을 이어서 실행합니다 (아군 수동 조작이 꺼짐)" ${!S.battle || S.battle.result ? 'disabled' : ''}>${S.playing ? '일시 정지' : '자동 진행'}</button><button id="btnReset" title="전투를 버리고 편성 화면으로 돌아갑니다" ${S.battle ? '' : 'disabled'}>초기화</button>${HELP.q('setup#battle', '전투 진행 버튼 도움말')}</div>
       <div class="row"><input type="hidden" id="seed" value="${st.seed}"><input type="hidden" id="maxActions" value="${st.maxActions}"><label>연출 속도<select id="speed">${[['1', '실시간(인게임과 같음)'], ['2', '2배속'], ['3', '5배속'], ['4', '최대(연출 없음)']].map(([v, n]) => `<option value="${v}" ${+st.speed === +v ? 'selected' : ''}>${n}</option>`).join('')}</select></label><label>배경<select id="bg">${bgs.map((b,i) => `<option value="${b}" ${st.bg === b ? 'selected' : ''}>${bgNames[i]}</option>`).join('')}</select></label><label>화면 해상도<select id="aspect"><option value="auto" ${st.autoResolution !== false ? 'selected' : ''}>창 크기에 맞춤</option>${[['1920', '16:9 (1920×1080)'], ['2340', '19.5:9 (2340×1080)'], ['2400', '20:9 (2400×1080)']].map(([v, n]) => `<option value="${v}" ${st.autoResolution === false && +st.aspect === +v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>${HELP.q('setup#options', '연출 옵션 도움말')}</div>
-      <h3>아군 배치 <span class="note">최대 5명</span> ${HELP.q('setup#ally', '아군 배치 도움말')}</h3>${grid(true)}${editor(true)}
+      <h3>아군 배치 <span class="note">최대 5명</span> ${HELP.q('setup#ally', '아군 배치 도움말')} <button id="btnSquad" title="실제 게임과 같은 스쿼드 편성 화면을 엽니다. 공유 코드도 여기서 만듭니다.">편성 화면</button></h3>${grid(true)}${editor(true)}
       <div class="row"><label>일괄 레벨<input type="number" id="allyLv" min="1" max="120" value="50"></label><label>일괄 스킬 레벨<input type="number" id="allySk" min="1" max="10" value="5"></label><button id="allyBulk">적용</button></div>
-      <h3>적 배치 ${HELP.q('setup#enemy', '적 배치 도움말')}</h3>
-      ${st.stageKey ? `<div class="row stage-on"><b>스테이지: ${esc(C.stageName(st.stageKey, st.mode))}</b> <span class="note">(${esc((C.STAGE_MODES[st.mode] || C.STAGE_MODES.stage).name)} · ${esc(st.stageKey)} · 웨이브 ${C.stageWaveCount(st.stageKey, st.mode)}개)</span><button id="stageClear" title="스테이지를 풀고 아래 수동 몬스터 배치로 돌아갑니다">스테이지 해제</button></div>
-      <div class="note">스테이지 모드에서는 수동 몬스터 배치 대신 이 스테이지의 웨이브(보스 포함)로 전투합니다. 웨이브마다 적이 교체됩니다.</div>`
-      : `${grid(false)}${editor(false)}
-      <div class="row"><label>일괄 레벨<input type="number" id="enemyLv" min="1" max="200" value="70"></label><button id="enemyBulk">적용</button><button id="resetDefault">기본 배치로</button></div>`}
-      <div class="row"><label>스테이지<select id="stageMode">${Object.entries(C.STAGE_MODES).map(([k, m]) => `<option value="${k}" ${(st.mode || 'stage') === k ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label><label class="grow">키<input id="stageKey" list="stageKeyList" placeholder="예: Ch01Stage01" value="${esc(st.stageKey || '')}" autocomplete="off"><datalist id="stageKeyList">${C.stageKeys(st.mode || 'stage').map((k) => `<option value="${esc(k)}">${esc(C.stageName(k, st.mode || 'stage'))}</option>`).join('')}</datalist></label><button id="stageApply" title="입력한 스테이지 키로 스테이지 모드를 켭니다">스테이지 적용</button></div>
-      <div class="note">실험 항목을 켜고 끄며 전투의 차이를 비교해 보세요.</div>`;
-    $('stageApply').addEventListener('click', () => { const k = $('stageKey').value.trim(); if (!k) { C.emit('status', '스테이지 키를 입력하세요.'); return; } if (C.setStage(k, $('stageMode').value)) renderSetup(el); });
-    $('stageKey').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') $('stageApply').click(); });
-    $('stageMode').addEventListener('change', () => { if (!st.stageKey) { st.mode = $('stageMode').value; C.saveSetup(); renderSetup(el); } });
-    const sc = $('stageClear'); if (sc) sc.addEventListener('click', () => { C.clearStage(); renderSetup(el); });
+      <h3>적 ${HELP.q('setup#enemy', '적 도움말')}</h3>
+      <div class="note">${onPick ? `${esc(C.enemySummary())} · 웨이브가 끝나면 처음 상태로 돌아가 다시 시작합니다(되돌리기 횟수도 처음으로).` : `지금 적: ${esc(C.enemySummary())} (다른 도구에서 주소로 받은 배치)`}</div>
+`;
     $('btnStart').addEventListener('click', () => C.startBattle());
+    $('btnSquad').addEventListener('click', () => window.SQUAD && SQUAD.open());
     $('btnStep').addEventListener('click', () => C.stepOnce());
     $('btnPlay').addEventListener('click', () => { if (S.playing) C.stopPlay(); else { C.setAuto(true); if (!S.battle) C.startBattle(); else if (!S.playing) C.startPlay(); } });
     $('btnReset').addEventListener('click', () => C.resetBattle(false));
@@ -142,7 +138,7 @@
       } else if (u) {
         const st = L.stats, tbl = u.table || {};
         html += `<h3>${esc(C.unitName(u))}</h3><div class="note">${u.team === 1 ? '아군' : '적'} · ${esc(C.CLASS_KO[num(tbl,'ActorClassType')] || '')} · ${esc(C.ROLE_KO[num(tbl,'RoleType')] || '')}</div>`;
-        html += rows([['레벨',u.level],['배치',u.gridPos + 1 + '번 칸'],['체력',value(Math.max(0,u.hp)) + ' / ' + value(u.maxHp)],['AP',value(u.turnPos || 0) + ' / 100'],['공격력',value(st.getAtk(u))],['방어력',value(st.getDef(u))],['AP 회복 속도',value(st.getTurnSpeed(u))],['적중률',pct(st.getApply(u))],['회피율',pct(st.getEvade(u))],['치명타 확률',pct(st.getCri(u))]]);
+        html += rows([['레벨',u.level],['배치',u.gridPos + 1 + '번 칸'],['체력',value(Math.max(0,u.hp)) + ' / ' + value(u.maxHp)],['AP',value(u.turnPos || 0) + ' / ' + ((window.LOSim && LOSim.C && LOSim.C.AP_MAX) || 20) + ' (행동 기준 ' + ((window.LOSim && LOSim.C && LOSim.C.ACTIVE_ROUND) || 10) + ')'],['공격력',value(st.getAtk(u))],['방어력',value(st.getDef(u))],['AP 회복 속도',value(st.getTurnSpeed(u))],['적중률',pct(st.getApply(u))],['회피율',pct(st.getEvade(u))],['치명타 확률',pct(st.getCri(u))]]);
         html += '<h3>보유 스킬</h3>' + (u.skills || []).map((sk,i) => `<button class="inspect-skill" data-inspect-skill="${i}" ${C.setup.focusSkill === sk.key ? 'style="outline:2px solid #5ec8f0" title="확인 대상 스킬"' : ''}>${esc(C.skillName(sk.key))} <span class="note">레벨 ${sk.level || 1}${sk.cooldownLeft ? ' · 대기 ' + sk.cooldownLeft + '턴' : ''}${C.setup.focusSkill === sk.key ? ' · 확인 대상' : ''}</span></button>`).join('');
         const buffs = u.buffs || [];
         html += '<h3>현재 효과</h3>' + (buffs.length ? '<ul>' + buffs.map(b => `<li>${esc(C.buffName(b.key))}${b.leftSec !== undefined ? ' · 남은 ' + Math.max(0, b.leftSec).toFixed(1) + '초' : b.left > 0 ? ' · 남은 ' + b.left + '턴' : ''}</li>`).join('') + '</ul>' : '<div class="note">적용 중인 효과가 없습니다.</div>');

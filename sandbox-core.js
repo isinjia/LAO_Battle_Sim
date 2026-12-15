@@ -23,7 +23,7 @@
     get(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 저장 불가 */ } },
   };
-  const KEY_SETUP = 'lo-sandbox-setup-v2', KEY_SYS = 'lo-sandbox-systems-v3', KEY_VERDICT = 'lo-sandbox-verdicts-v1';
+  const KEY_SETUP = 'lo-sandbox-setup-v2', KEY_SYS = 'lo-sandbox-systems-v4-round', KEY_VERDICT = 'lo-sandbox-verdicts-v1';
 
   // ---------------------------------------------------------------- 사건
   const handlers = {};
@@ -36,38 +36,23 @@
       desc: '인게임 수동 전투: 아군 턴이 오면 1번 스킬이 자동 선택되어 대상 후보가 표시되고, 대상을 찍으면 승인 버튼(승인 즉시 실행), 이동·대기는 행동 개시 버튼으로 실행합니다. 끄면 씬 오른쪽 위 AUTO 와 같이 자동 전투가 고릅니다.' },
     { id: 'preview', name: '스킬 효과 미리보기', test: true, on: true,
       desc: '대상을 선택하면 승인 버튼 옆에 예상 피해·남는 체력·명중·치명타·함께 맞는 대상·적용 효과를 표시합니다.' },
-    { id: 'intent', name: '적 행동 예측 표시', test: true, on: true,
+    { id: 'buffView2', name: '버프 보기2', test: true, on: false, // V1.52
+      desc: '캐릭터 상세 정보창의 효과 목록과 체력 막대 밑 버프 아이콘을 바뀐 방식(새 방식)으로 보여 줍니다. 체력 막대 밑은 버프 종류 아이콘 대신 그 버프를 건 스킬의 아이콘으로 표기합니다. 효과 그룹별로 그 효과를 건 스킬 아이콘, 효과 칸별 설명, 중첩 수, 남은 턴, 시전한 전투원 얼굴을 한 묶음으로 보여 주고, 탭은 전체·아군·적군·전장 효과입니다. 끄면 원래 방식(효과 분류별 묶음, 전체·강화·해로운·일반 효과)으로 보여 줍니다. 정보창 오른쪽 위 전환 버튼과 연동되어, 그 버튼으로 바꾸면 이 실험도 같이 켜지고 꺼집니다.' },
+    { id: 'intent', name: '적 행동 예측 표시', on: false, builtin: true, fixedDefault: true, // V1.39: 숨김(끈 상태로 고정)
       desc: '적이 다음에 사용할 스킬과 공격 대상을 표시합니다. 턴바와 몬스터 옆에 스킬 아이콘을 둥글게 표시하고(붉은 테 공격, 푸른 테 이동·대기, 녹색 테 자기편 대상), 대상이 있으면 그 대상 머리 위에 같은 아이콘을 작게 표시합니다.',
       opts: [{ id: 'lock', name: '예고한 적 행동 유지', on: true, desc: '켜면 적이 예고한 행동을 실행합니다. 대상이 사라지면 같은 스킬로 가장 가까운 대상을 선택하고, 대상이 없으면 대기합니다. 끄면 차례가 왔을 때 행동이 달라질 수 있습니다.' }] },
-    { id: 'skillApReturn', name: '스킬 소모 AP에 따른 재출발', test: true, on: false,
-      desc: '스킬 사용 후 턴이 끝나면 10에서 소모 AP를 뺀 값에 해당하는 위치에서 다시 시작합니다. 소모 3이면 7(70%), 소모 5이면 5(50%), 소모 8이면 2(20%)입니다. 대기는 소모 AP 5로 고정해 5(50%)에서 다시 시작합니다("대기 시 회복"을 켜도 같습니다). 끄면 기존 전투 규칙을 사용합니다. 아군과 적에게 모두 적용됩니다.' },
-    { id: 'skillReturnPreview', name: '스킬별 재출발 위치 미리보기', test: true, on: false,
-      desc: '스킬 소모 AP에 따른 재출발(또는 이동 시 AP 20 소모 후 행동) 실험을 함께 켜면, 그 전투원의 차례가 시작될 때부터(1번 스킬이 자동으로 눌린 상태) 고른 스킬 사용 후 돌아갈 위치를 턴바의 하늘색 점선과 백분율로 표시합니다. 다른 스킬 버튼을 누르면 그 스킬 기준으로 바뀌고, 이동(AP 20 소모가 켜진 경우)과 대기(소모 5)를 고르면 그 기준으로 표시합니다. 이동 후 행동이면 이미 쓴 이동 AP 20을 포함합니다. 스킬에 지정된 소모량 기준이며 별도 AP 효과는 포함하지 않습니다.' },
-    { id: 'slotCooldown', name: '스킬 쿨타임 적용', test: true, on: false,
-      desc: '켜면 아군과 적의 1번 스킬은 재사용 대기 없이 사용하고, 2번 스킬은 지정된 재사용 대기를 적용합니다. 끄면 두 스킬 모두 기존 설정을 따릅니다.' },
-    { id: 'realTimeBuffs', name: '버프 지속 시간화(초)', test: true, on: true,
-      desc: '켜면 지속형(라운드·턴) 버프·디버프를 턴 수 대신 초로 셉니다. 시계는 턴 순서 바에서 AP 게이지가 차는 동안만 흐르고(라운드마다 0.15~2초, 배속과 무관) 스킬·이동 연출과 입력 대기 중에는 멈춥니다. 능력치 버프·디버프·지속 피해는 1턴 = 10초(3턴이면 30초), 기절(AP 정지)은 테이블 값과 무관하게 3초로 고정하며 AP는 깎지 않습니다(풀리면 그대로 행동). 보스(몬스터 종류 2)는 기절 면역. 지속 피해는 전과 같이 자기 턴이 끝날 때 들어갑니다. 전투 화면 왼쪽 위에 전투 시간을, 효과 목록에 남은 초를 표시합니다. 2026-10-31 전투 피드백 4번 결정 사항. 전투 중에 바꾸면 그 뒤 새로 걸리는 버프부터 적용됩니다.' },
-    { id: 'apSpeed2x', name: 'AP 회복 속도 2배', test: true, on: true,
-      desc: '켜면 아군·적 모든 전투원과 예약(지연) 공격의 AP 회복 속도를 2배로 계산합니다. 전투원끼리의 상대 순서는 그대로이고, 라운드마다 AP가 차는 시간이 절반이 되어 턴 순서 바의 경주 연출이 짧아지며 AP를 정해진 양만큼 더하거나 빼는 효과(AP 증감)는 상대적으로 절반의 영향만 줍니다. 2026-10-31 전투 피드백. 전투 중에 바꾸면 다음 라운드 계산부터 적용되고, 이미 걸어 둔 예약 공격의 회복 속도는 바뀌지 않습니다.' },
-    { id: 'noCooldown', name: '스킬 쿨타임 삭제', test: true, on: true,
-      desc: '켜면 아군과 적의 모든 스킬에 재사용 대기를 적용하지 않습니다(테이블의 재사용 대기 값은 무시). 2026-10-31 전투 피드백 1번. 끄면 아래 "스킬 쿨타임 적용" 설정을 따릅니다.' },
-    { id: 'moveApCost', name: '이동 시 AP 20 소모 후 행동', test: true, on: true,
-      desc: '켜면 이동은 AP 20을 소모하고 턴을 끝내지 않습니다. 같은 전투원이 이어서 스킬 또는 대기를 한 번 더 고르며, 한 턴에 이동은 한 번만 가능합니다. 턴이 끝나면 100에서 20과 스킬 소모 AP×10(대기는 50)을 뺀 값에서 다시 출발합니다(음수는 0). 2026-10-31 전투 피드백 2·3번. 아군과 적에게 모두 적용되며, 스킬 소모량 차감은 "스킬 소모 AP에 따른 재출발"과 같은 규칙입니다.' },
-    { id: 'actAfterMove', name: '이동 후 행동 가능', test: true, on: false,
-      desc: '켜면 이동 후 턴을 끝내지 않고 같은 전투원이 스킬 또는 대기를 한 번 더 선택합니다. 한 턴에 이동은 한 번만 가능하며 아군과 적 모두 적용됩니다. 끄면 이동 즉시 턴을 종료합니다.' },
-    { id: 'waitHeal', name: '대기 시 회복', test: true, on: false,
-      desc: '켜면 아군과 적이 대기할 때 체력의 일부를 회복합니다(AP는 대기 소모 5 규칙 그대로). 전투원별 누적 대기 횟수에 따라 최대 체력의 20% → 15% → 10% → 5% → 2.5% → 1.25% → 1%를 회복하며, 이후에는 0.5% → 0.25%처럼 절반씩 줄어듭니다. 대기 횟수는 새 전투를 시작하면 초기화됩니다. 끄면 기존 대기 규칙을 사용합니다.' },
-    { id: 'moveConfirm', name: '이동 위치에서 승인', test: true, on: false,
+    { id: 'moveConfirm', name: '이동 위치에서 승인', on: false, builtin: true, fixedDefault: true, // V1.39: 숨김(끈 상태로 고정)
       desc: '켜면 이동할 칸을 선택했을 때 그 위치에 승인 버튼을 표시하고 행동 개시 버튼은 숨깁니다. 승인을 누르면 이동합니다. 끄면 기존 행동 개시 방식으로 이동합니다.' },
-    { id: 'skillIcons', name: '체력 막대 밑 버프 표기2', test: true, on: false,
+    { id: 'skillIcons', name: '체력 막대 밑 버프 표기2', on: false, builtin: true, fixedDefault: true, // V1.37 기본 기능 → V1.54 '버프 보기2'에 합침(이 항목은 쓰지 않음, 예전 저장값도 읽지 않음)
       desc: '체력 막대 밑의 버프 표기를 바꿉니다. 켜면 버프·디버프 종류 아이콘 대신, 그 버프를 걸어 준 스킬의 아이콘으로 표기해 어떤 스킬에 의해 받은 버프인지 바로 알 수 있습니다. 정보창 새 방식처럼 같은 버프·같은 시전자·같은 남은 턴을 한 칸으로 묶고, 2중첩 이상이면 중첩 수를 적습니다. 테두리는 버프 파랑, 디버프 빨강이며 마지막 턴이면 깜빡입니다. 끄면 원작처럼 버프 종류 아이콘으로 표기합니다. 캐릭터 상세 정보창의 효과 목록 전환 버튼과 연동되어, 정보창을 새 방식으로 바꾸면 켜지고 일반 방식으로 바꾸면 꺼집니다(반대로 여기서 켜고 끄면 정보창 방식도 바뀝니다).' },
+    // 2026-12-02 라운드제(구형) 엔진으로 교체하며 개편판(AP 100 게이지) 전용 시험 시스템 7종(스킬 소모 AP 재출발, 재출발 미리보기, 버프 지속 시간화, AP 회복 속도 2배, 이동 시 AP 20 소모, 이동 후 행동, 대기 시 회복)을 뺐다. 원본은 _backup_LAO_Battle_Sim_20261202 와 git 기록에 있다.
     // 기본 기능(실험 대상 아님): 창에 표시하지 않는다
     { id: 'sd', name: 'SD 캐릭터 표시', on: true, builtin: true,
       desc: '라켓몬스터 방식으로 원작 SD 리그를 재생합니다(바이오로이드 206종·철충 23종). 리그가 없는 유닛은 이름표로 표시됩니다.',
       opts: [{ id: 'flipAlly', name: '아군 좌우 반전', on: false }, { id: 'flipEnemy', name: '적 좌우 반전', on: false }] }, // 기본: 아군은 오른쪽(적 쪽)을 본다
     { id: 'hud', name: '유닛 정보 표시', on: true, builtin: true, desc: '유닛 발밑에 체력 막대와 이름·레벨을, 턴 순서 바에 AP 게이지를 표시합니다(원작 UICreatureInfo / UIBattleCreature 구성).',
       opts: [{ id: 'names', name: '이름·레벨 표시', on: true }, { id: 'apBars', name: '턴 순서 바에 AP 게이지', on: true },
-        { id: 'lineup', name: '턴 순서 바 줄 세우기(원작 방식)', on: false }, { id: 'apGauge', name: '체력 바 위 AP 게이지', on: true, desc: '아군·적 전투원의 체력 바 바로 위에 AP 게이지(하늘색, 100이면 노란색)를 표시합니다. 턴 순서 바와 같은 값입니다.' }] }, // 끄면 경주가 끝나도 AP 비례 위치에 그대로 둔다(2026-10-31)
+        { id: 'lineup', name: '턴 순서 바 줄 세우기(원작 방식)', on: true }, { id: 'apGauge', name: '체력 바 위 AP 게이지', on: true, desc: '아군·적 전투원의 체력 바 바로 위에 AP 게이지(0~20, 가운데 흰 선이 행동 기준 10, 10 이상이면 노란색)를 표시합니다. 턴 순서 바와 같은 값입니다.' }] }, // 끄면 경주가 끝나도 AP 비례 위치에 그대로 둔다(2026-10-31)
   ];
   const SYS = Object.fromEntries(SYSTEMS.map((s) => [s.id, s]));
   const sysOn = (id) => !!(SYS[id] && SYS[id].on);
@@ -76,7 +61,7 @@
   let verdicts = store.get(KEY_VERDICT) || {};
   function restoreSystems() {
     const saved = store.get(KEY_SYS) || {};
-    for (const s of SYSTEMS) { const v = saved[s.id]; if (!v) continue; if (typeof v.on === 'boolean') s.on = v.on; for (const o of s.opts || []) if (v.opts && typeof v.opts[o.id] === 'boolean') o.on = v.opts[o.id]; }
+    for (const s of SYSTEMS) { const v = saved[s.id]; if (!v || s.fixedDefault) continue; if (typeof v.on === 'boolean') s.on = v.on; for (const o of s.opts || []) if (v.opts && typeof v.opts[o.id] === 'boolean') o.on = v.opts[o.id]; }
   }
   function saveSystems() { const o = {}; for (const s of SYSTEMS) o[s.id] = { on: s.on, opts: Object.fromEntries((s.opts || []).map((x) => [x.id, x.on])) }; store.set(KEY_SYS, o); }
 
@@ -102,7 +87,7 @@
   const skillName = (key) => { const t = key && L.T('Table_Skill', key); return t ? L.name(t.SkillName, key) : key || ''; };
   const buffName = (key) => { const t = key && L.T('Table_BuffEffect', key); return t ? L.name(t.Name, '효과') : '효과'; };
   const slotOf = (s) => (s.slot !== undefined && s.slot !== null ? s.slot : num(s.table, 'SkillSlotType'));
-  const cooldownTurns = (s) => sysOn('noCooldown') ? 0 : sysOn('slotCooldown') && slotOf(s) === 1 ? 0 : Math.max(0, num(s.levelTable, 'CooldownTurn'));
+  const cooldownTurns = (s) => Math.max(0, num(s.levelTable, 'CooldownTurn')); // V1.37: 쿨타임 시험 시스템(적용·삭제) 제거, 테이블 값 그대로
   const activeSkills = (u) => (u.skills || []).filter((s) => slotOf(s) === 1 || slotOf(s) === 2).sort((a, b) => slotOf(a) - slotOf(b));
   const alive = (u) => u && u.hp > 0 && !u.removed;
   const isPC = (u) => u.type === 'CHARACTER';
@@ -163,6 +148,19 @@
     const label = nm && nm !== str(r, 'StageName') ? nm : '';
     return [idx, label].filter(Boolean).join(' ') || key;
   }
+  // 구스테이지 바로 고르기: 지금은 본편 1지역(Chapter_01N)만 연다. 다른 지역을 열려면 이 목록에 지역 키를 더한다
+  const OPEN_CHAPTERS = ['Chapter_01N'];
+  const MAIN_CHAPTERS = () => OPEN_CHAPTERS.filter((k) => L.T('Table_MapChapter', k));
+  function chapterLabel(ch) { const r = L.T('Table_MapChapter', ch); const n = r && str(r, 'ChapterName') ? L.name(str(r, 'ChapterName'), '') : ''; return `${num(r, 'Chapter_IDX') || ch}지역${n && n !== str(r, 'ChapterName') ? ' ' + n : ''}`; }
+  // 순서: 본 스테이지(1-1..1-8) → B → Ex, 같은 종류 안에서는 번호순
+  function chapterStages(ch) {
+    const T = L.T('Table_MapStage') || {};
+    const kind = (s) => (/Ex$/i.test(s) ? 2 : /B$/.test(s) ? 1 : 0);
+    return Object.keys(T).filter((k) => str(T[k], 'ChapterIndex') === ch && stageWaveCount(k, 'stage'))
+      .map((k) => ({ k, idx: str(T[k], 'StageIdxString') || k }))
+      .sort((a, b) => kind(a.idx) - kind(b.idx) || (parseInt(a.idx.split('-')[1], 10) || 0) - (parseInt(b.idx.split('-')[1], 10) || 0))
+      .map((o) => o.k);
+  }
   // 웨이브 수: 엔진 buildWaves 와 같은 규칙(WaveMobGroup1..9 중 비어 있지 않은 것 + BossMobGroup, 이벤트는 1개)
   function stageWaveCount(key, mode) {
     const r = stageRow(key, mode); if (!r) return 0;
@@ -179,13 +177,18 @@
     setup.stageKey = key; setup.mode = mode; saveSetup(); return true;
   }
   const clearStage = () => setStage(null, setup.mode);
+  // V1.54: 전투 시뮬레이션은 1-5 첫 웨이브만 되풀이한다(구스테이지 고르기 없앰). 웨이브가 끝나면(승리·패배) 전투를 끝내고
+  //  잠시 뒤 처음 상태로 완전히 초기화해 다시 시작한다(되돌리기 기록·남은 횟수도 처음으로). 다른 도구가 주소로 넘긴 배치는 그대로 쓴다.
+  const FIXED_STAGE = 'Ch01Stage05', FIXED_WAVES = 1, RESTART_MS = 2500;
+  const fixedStage = () => !urlApplied;
+  function useFixedStage() { if (fixedStage() && (setup.stageKey !== FIXED_STAGE || (setup.mode || 'stage') !== 'stage')) { setup.stageKey = FIXED_STAGE; setup.mode = 'stage'; saveSetup(); } }
   // 전투 생성 인자: 스테이지가 있으면 엔진이 웨이브를 만들고, 없으면 수동 적 배치를 1웨이브로 넣는다
   function battleSetup(seed, maxActions) {
     const base = { mode: setup.mode || 'stage', squad: squadSpecs(), seed, logEnabled: true, options: { maxActions } };
     if (setup.stageKey) return Object.assign(base, { stageKey: setup.stageKey });
     return Object.assign(base, { stageKey: null, mode: 'stage', customWaves: [enemyWave()] });
   }
-  const enemySummary = () => (setup.stageKey ? `스테이지 ${stageName(setup.stageKey, setup.mode)} (${STAGE_MODES[setup.mode || 'stage'].name}, 웨이브 ${stageWaveCount(setup.stageKey, setup.mode)}개)` : enemyWave().map((m) => `${mobName(m.key)} 레벨 ${m.level}`).join(', '));
+  const enemySummary = () => (setup.stageKey ? `스테이지 ${stageName(setup.stageKey, setup.mode)} (${STAGE_MODES[setup.mode || 'stage'].name}, ${fixedStage() && setup.stageKey === FIXED_STAGE ? '첫 웨이브만 되풀이' : `웨이브 ${stageWaveCount(setup.stageKey, setup.mode)}개`})` : enemyWave().map((m) => `${mobName(m.key)} 레벨 ${m.level}`).join(', '));
 
   // ---------------------------------------------------------------- 주소 인자로 배치 받기: sandbox.html?setup=<base64url(JSON)>
   //  JSON: { ally:{칸:{key,level,grade,skillLevels,...}}, enemy:{칸:{key,level}}, stageKey, mode, seed, focusSkill }
@@ -227,11 +230,13 @@
     if (j.focusSkill && !setup.focusSkill) notes.push(`확인 대상 스킬 키 없음: ${j.focusSkill}`);
     return notes;
   }
+  let urlApplied = false; // 이번 접속에서 주소 인자(setup)로 배치를 받았는지
+  const urlSetupApplied = () => urlApplied;
   function applySetupFromUrl() {
     let q; try { q = new URLSearchParams(location.search).get('setup'); } catch (e) { q = null; }
     if (!q) return false;
     let notes = null;
-    try { notes = applySetupJson(decodeSetupParam(q)); saveSetup(); }
+    try { notes = applySetupJson(decodeSetupParam(q)); saveSetup(); urlApplied = true; }
     catch (e) { console.error('주소 인자 setup 적용 실패', e); emit('status', '주소의 배치 인자를 읽지 못했습니다: ' + (e && e.message)); return false; }
     finally { try { const u = new URL(location.href); u.searchParams.delete('setup'); history.replaceState(null, '', u.pathname + (u.search || '') + u.hash); } catch (e) { /* 주소 정리 실패는 무시 */ } }
     const head = `주소 인자로 배치를 받았습니다 — 아군 ${Object.keys(setup.ally).length}명, 적: ${enemySummary()}${setup.focusSkill ? `, 확인 대상 스킬: ${skillName(setup.focusSkill)}` : ''}`;
@@ -245,16 +250,19 @@
   function logLine(kind, html) { const d = document.createElement('div'); d.innerHTML = html; const text = d.textContent; S.log.unshift({ kind, html, text, t: Date.now() }); if (S.log.length > 500) S.log.length = 500; emit('log', { kind, html, text }); }
   function startBattle() {
     if (!Object.keys(setup.ally).length) { emit('status', '아군을 1명 이상 배치하세요.'); return false; }
+    useFixedStage();
     if (!setup.stageKey && !Object.keys(setup.enemy).length) { emit('status', '몬스터를 1마리 이상 배치하거나 스테이지를 고르세요.'); return false; }
     resetBattle(true);
     const seed = +setup.seed || 1;
     const b = L.battle.create(battleSetup(seed, +setup.maxActions || 2000));
     b.rng = makeRng(seed);
-    b.hooks = { beforeAction, skillApReturn: () => sysOn('skillApReturn'), cooldownTurns, actAfterMove: () => sysOn('actAfterMove'), moveApCost: () => sysOn('moveApCost'), waitHeal: () => sysOn('waitHeal'),
+    if (fixedStage() && setup.stageKey === FIXED_STAGE && b.waves.length > FIXED_WAVES) { b.waves = b.waves.slice(0, FIXED_WAVES); b.maxWave = b.waves.length; } // 첫 웨이브만
+    b.hooks = { beforeAction, roundStart: (bb) => { if (!S.noRecord && !S.dryRun) recordRound(bb); }, skillApReturn: () => sysOn('skillApReturn'), cooldownTurns, actAfterMove: () => sysOn('actAfterMove'), moveApCost: () => sysOn('moveApCost'), waitHeal: () => sysOn('waitHeal'),
       realTimeBuffs: () => (sysOn('realTimeBuffs') ? REAL_TIME_BUFFS : null) };
     L.battle.turnSpeedMul = sysOn('apSpeed2x') ? 2 : 1;
+    b.manualPCs = sysOn('manual'); // 구형(라운드제): 수동이면 라운드 시작 때 아군 전원의 행동을 먼저 예약하고 행동 개시로 한꺼번에 실행
     S.battle = b; S.lastLog = 0; S.forcePause = true; S.log = []; S.result = null;
-    S.history = []; S.rewindLeft = REWIND_MAX; // 턴 되돌리기 기록(V1.34)
+    S.history = []; S.rewindLeft = REWIND_MAX; S.defeatHold = null; S.instantIntro = false; // 라운드 되돌리기 기록 · 스테이지당 횟수
     if (b.result === 'error') { logLine('issue', `<b>전투를 시작하지 못했습니다. 배치를 확인하고 다시 시작해 주세요.</b><div class="why">${esc(b.resultReason || '')}</div>`); emit('battle'); return false; }
     logLine('stage', `<b>전투 시작</b><div class="why">아군: ${esc(squadSpecs().map((s) => `${pcName(s.key)} 레벨 ${s.level}`).join(', '))}\n적: ${esc(enemySummary())}\n시험 시스템: ${SYSTEMS.filter((s) => s.on && !s.builtin).map((s) => s.name + (s.opts || []).filter((o) => o.on).map((o) => `(${o.name})`).join('')).join(', ') || '없음'}</div>`);
     if (setup.focusSkill) logLine('sys', `<b>확인 대상 스킬: ${esc(skillName(setup.focusSkill))}</b> <span class="note">(${esc(setup.focusSkill)}) — 스킬 패널에서 하늘색 테로 강조됩니다</span>`);
@@ -266,8 +274,8 @@
   function resetBattle(silent) {
     stopPlay();
     if (S.battle && window.SDL) for (const u of S.battle.allUnits || []) SDL.release(u);
-    S.battle = null; S.pending = null; S.pendingSel = null; S.manual = null; S.preview = null; S.lastPreview = null; S.intents = new Map(); S.anims = new Map(); S.lastAction = null; S.result = null; S.apAnim = null;
-    S.history = []; S.rewindLeft = REWIND_MAX;
+    S.battle = null; S.pending = null; S.pendingSel = null; S.manual = null; S.preview = null; S.lastPreview = null; S.intents = new Map(); S.anims = new Map(); S.lastAction = null; S.result = null; S.apAnim = null; S.apRaceRound = null; S.round = null;
+    S.history = []; S.rewindLeft = REWIND_MAX; S.rw = null; S.rwBanner = null; S.defeatHold = null; S.instantIntro = false;
     if (!silent) { S.log = []; logLine('stage', '초기화했습니다. 전투 시작을 누르세요.'); }
     emit('battle');
   }
@@ -275,7 +283,6 @@
     const u = turn && turn.creature;
     if (S.forcePause) return true;
     if (!u || turn.isReserve) return false;
-    if (sysOn('manual') && isPC(u)) return true;
     if (S.playing) return true; // 자동 진행: 인게임처럼 AP 연출 → 라운드 시작 대기 → 행동 순서로 멈춰서 시간을 맞춘다
     if (sysOn('preview') || sysOn('intent')) return true; // 단계 진행: 행동 직전에 멈춰 예측·선택을 볼 수 있게
     if (sysOn('intent') && isMob(u) && !S.playing) return true;
@@ -290,10 +297,14 @@
       // 웨이브가 바뀌면 엔진이 이전 웨이브 몬스터를 b.units 에서 빼므로, 그 SD 리그를 여기서 돌려준다(화면은 b.units 만 그린다)
       if (e.wave > 1 && window.SDL) for (const u of b.allUnits) if (isMob(u) && !b.units.includes(u)) SDL.release(u);
     }
-    if (rec.type === 'input') {
+    if (rec.type === 'roundInput') onRoundInput(rec);
+    else if (rec.type === 'input') {
       // 인게임 순서: 라운드 시작 대기(1초) → AP 연출(진입 → 경주 → 유지 → 줄 세우기 → 1등 칸) → 행동
-      const pres = apPresentation(b, rec.turn);
-      S.apAnim = { t0: performance.now() + (pres.total > 0 ? ROUND_START_WAIT * timeScale() * 1000 : 0), phases: pres.phases, total: pres.total, round: b.round };
+      if (consumeInstantIntro()) S.apAnim = null; // 되돌린 직후 첫 차례(자동 전투): 라운드 시작 연출 생략
+      else {
+        const pres = apPresentation(b, rec.turn);
+        S.apAnim = { t0: performance.now() + (pres.race ? ROUND_START_WAIT * timeScale() * 1000 : 0), phases: pres.phases, total: pres.total, round: b.round };
+      }
       onInput(rec);
     }
     else if (rec.type === 'action') onAction(rec, logs);
@@ -302,9 +313,10 @@
     emit('battle');
     return rec;
   }
-  function go() { // 멈춘 상태를 풀고 행동 실행(수동 선택이 있으면 그 선택으로)
-    const b = S.battle; if (!b || !S.pending) return null;
-    if (S.manual) { if (!S.manual.sel) return null; const u = S.manual.unit; u.reserveSkillList.length = 0; u.reserveSkillList.push(S.manual.sel); }
+  function go() { // 멈춘 상태를 풀고 행동 실행. 라운드 행동 선택 중이면 지금 고른 행동을 예약한다
+    const b = S.battle; if (!b) return null;
+    if (S.round) { commitPick(); return null; }
+    if (!S.pending) return null;
     S.pending = null; S.manual = null; S.preview = null;
     L.battle.resume(b);
     return advance();
@@ -320,17 +332,84 @@
     S.forcePause = false; S.pending = rec;
     const u = rec.unit; if (!u) return;
     S.pendingSel = upcomingSel(u);
-    if (sysOn('manual') && isPC(u)) {
-      if (!rec.rewound) recordTurn(u); // 되돌아갈 수 있는 지점: 아군 차례가 시작되는 순간(V1.34)
-      S.manual = { unit: u, skill: null, sel: null, mode: null, cands: null, hover: null, needPlay: false };
-      S.preview = null;
-      emit('input', rec);
-      autoSelectFirstSkill(u);
-      return;
-    }
-    else { S.manual = null; const sel = S.pendingSel; const pv = sysOn('preview') && sel && sel.skillKey && sel.skillKey !== WAIT && sel.skillKey !== MOVE ? estimateSel(u, sel) : null; S.preview = null; S.lastPreview = pv ? Object.assign({ aid: u.aid }, pv) : null; emit('input', rec); return; }
+    { S.manual = null; const sel = S.pendingSel; const pv = sysOn('preview') && sel && sel.skillKey && sel.skillKey !== WAIT && sel.skillKey !== MOVE ? estimateSel(u, sel) : null; S.preview = null; S.lastPreview = pv ? Object.assign({ aid: u.aid }, pv) : null; emit('input', rec); return; }
     S.lastPreview = S.preview ? Object.assign({ aid: u.aid }, S.preview) : null;
     emit('input', rec);
+  }
+  // ---------------------------------------------------------------- 라운드 행동 선택 (구형 BattleState_RoundStarting + Panel_StageBattle)
+  // 라운드가 시작되면 AP 10 이상인 아군마다 턴 순서 바에 칸이 생기고, 칸(전투원)을 하나씩 골라 스킬·대상을 승인한다.
+  // 스킬을 승인한 뒤 남은 AP 가 10 이상이고 라운드 최대 행동 수(보통 2) 미만이면 같은 전투원의 두 번째 칸이 생긴다(OnBtnSkillConfirm).
+  // 이동·대기는 그 라운드의 마지막 행동이다. 모두 고르면 행동 개시(SetPlay → C2S_SKILL_SELECT_COMPLETE)로 한꺼번에 실행한다.
+  const ACT = () => L.C.ACTIVE_ROUND || 10;
+  const roundMax = (u) => (L.ai && L.ai.roundAttackCountMax ? L.ai.roundAttackCountMax(u) : 2);
+  function onRoundInput(rec) {
+    const b = S.battle;
+    S.pending = null; S.forcePause = false; S.manual = null; S.preview = null; S.lastPreview = null;
+    const order = (b.s.turnList || []).filter((t) => !t.isReserve && t.reserveRound === b.round).map((t) => t.creature);
+    const units = rec.units.slice().sort((x, y) => (order.indexOf(x) - order.indexOf(y)));
+    S.round = { round: b.round, slots: units.map((u, i) => ({ id: i + 1, unit: u, index: 1, ap: u.turnPos, sel: null, cost: 0 })), ready: false, nextId: units.length + 1 };
+    // 라운드 시작 연출: 라운드 표시 + AP 게이지가 이전 값에서 이번 라운드 값까지 차오른다(UICreatureTurnApEffect)
+    //  되돌리기로 다시 시작한 라운드는 유니티 ConsumeInstantIntro 처럼 이 연출을 건너뛰고 바로 선택 상태가 된다
+    if (consumeInstantIntro() || rec.rewound) { S.apAnim = null; S.roundIntroUntil = 0; }
+    else {
+      const pres = apPresentation(b, null);
+      S.apAnim = { t0: performance.now() + (pres.race ? ROUND_START_WAIT * timeScale() * 1000 : 0), phases: pres.phases, total: pres.total, round: b.round };
+      S.roundIntroUntil = S.apAnim.t0 + pres.total;
+    }
+    selectSlot(S.round.slots[0]);
+    logLine('sys', `<b>라운드 ${b.round}</b> 행동 선택: ${units.map((u) => esc(unitName(u))).join(', ')}`);
+    emit('roundInput', S.round);
+  }
+  function selectSlot(slot) {
+    const R = S.round; if (!R) return;
+    if (!slot) { S.manual = null; S.preview = null; S.lastPreview = null; R.ready = true; emit('status', '모든 전투원의 행동을 골랐습니다. 행동 개시를 누르세요.'); emit('manual'); return; }
+    R.ready = false;
+    S.manual = { unit: slot.unit, slot, skill: null, sel: null, mode: null, cands: null, hover: null, needPlay: false };
+    S.preview = null; S.lastPreview = null;
+    autoSelectFirstSkill(slot.unit);
+    emit('manual');
+  }
+  const nextOpenSlot = () => (S.round ? S.round.slots.find((x) => !x.sel) || null : null);
+  function commitPick() {
+    const R = S.round, m = S.manual; if (!R || !m || !m.sel) return;
+    const slot = m.slot, u = slot.unit, sel = Object.assign({}, m.sel);
+    slot.sel = sel; slot.cost = L.battle.actionCost ? L.battle.actionCost(u, sel.skillKey) : 0;
+    const left = slot.ap - slot.cost, mine = R.slots.filter((x) => x.unit === u);
+    const isSkill = sel.skillKey !== MOVE && sel.skillKey !== WAIT;
+    logLine('sys', `${esc(unitName(u))} ${mine.indexOf(slot) + 1}번째 행동 예약: ${esc(describeSel(u, sel))} (AP ${fmtAp(slot.ap)} → ${fmtAp(left)})`);
+    if (isSkill && left >= ACT() && mine.length < roundMax(u) && mine[mine.length - 1] === slot) {
+      const add = { id: R.nextId++, unit: u, index: mine.length + 1, ap: left, sel: null, cost: 0 };
+      R.slots.splice(R.slots.indexOf(slot) + 1, 0, add);
+      selectSlot(add); return;
+    }
+    selectSlot(nextOpenSlot());
+  }
+  const fmtAp = (v) => (Math.round(v * 100) / 100).toString();
+  // 이미 고른 전투원을 다시 누르면 그 전투원의 예약을 지우고 처음부터 다시 고른다(UIBattleCreature.Init)
+  function manualSelectUnit(u) {
+    const R = S.round; if (!R) return false;
+    const mine = R.slots.filter((x) => x.unit === u); if (!mine.length) return false;
+    if (S.manual && S.manual.unit === u && !mine.some((x) => x.sel)) return true;
+    const first = mine[0];
+    for (const x of mine.slice(1)) R.slots.splice(R.slots.indexOf(x), 1);
+    first.sel = null; first.cost = 0;
+    selectSlot(first); return true;
+  }
+  function collectPicks() {
+    const picks = {};
+    for (const x of (S.round ? S.round.slots : [])) if (x.sel) (picks[x.unit.aid] = picks[x.unit.aid] || []).push(x.sel);
+    return picks;
+  }
+  // 행동 개시: 예약을 엔진에 넘기고 이번 라운드를 끝까지 연출과 함께 진행한다. autoFill 이면 고르지 않은 전투원은 자동 전투가 고른다
+  function startRound(autoFill) {
+    const b = S.battle, R = S.round; if (!b || !R) return false;
+    if (!autoFill && !R.ready) { emit('status', '아직 행동을 고르지 않은 전투원이 있습니다.'); return false; }
+    L.battle.submitRound(b, collectPicks(), !!autoFill);
+    logLine('sys', `<b>행동 개시</b> 라운드 ${R.round}${autoFill ? ' (고르지 않은 전투원은 자동 전투 선택)' : ''}`);
+    S.round = null; S.manual = null; S.preview = null; S.lastPreview = null;
+    emit('battle');
+    if (!b.result) startPlay();
+    return true;
   }
   // ---- 연출 시간 (클라이언트 Panel_StageBattle.coTurnApEffectEndCheck → coArrangeApTrackSlots / BattleState_RoundStarting 1초 대기)
   //  진입 _turnApTrackEntryDuration 0.3초 → 경주 (전투 계산 시간 × _turnApSimulationTimeScale 0.2, 최소 0.15초, 최대 2초)
@@ -340,20 +419,21 @@
   const AP_PRESENT = { entry: 0.3, hold: 0.35, arrange: 0.25 };
   const REAL_TIME_BUFFS = { turnSeconds: 10, stunSeconds: 3 }; // 실험 '버프 지속 시간화': 1턴 = 10초, 기절 3초 고정
   // 게이지 경주 연출 길이 = 엔진의 전투 시계 증가분(engine/battle.js gaugeSeconds)과 같은 값
-  function apAdvanceDuration(b) { const t = (b && b.s && b.s.apAdvance) || 0; return t > 0 ? L.battle.gaugeSeconds(t) : 0.15; }
+  function apAdvanceDuration(b) { return 0.6; } // 라운드제: 라운드 시작 AP 회복을 0.6초 동안 채운다
   // 전투 계산과 같이, 연출 시작 시점에 이미 AP가 가득 찬 행동 가능 유닛(또는 준비된 예약 공격)이 있으면 경주를 생략한다
   function apRaceSkipped(b) {
-    const pre = (u) => (u.preTurnPos === undefined ? u.turnPos : u.preTurnPos);
-    if (b.units.some((u) => alive(u) && !u.removed && pre(u) >= 100 && speedOf(u) > 0 && !hasB(u, 'STAGE_AP_STOP'))) return true;
-    return (b.reserveSkills || []).some((r) => r.owner && alive(r.owner) && (r.previousActionPoint || 0) >= 100);
+    // 라운드제: AP 는 라운드 시작 때 한 번 오른다. 그 라운드의 첫 차례에서만 경주(회복) 연출을 하고, 같은 라운드의 다음 차례는 건너뛴다
+    if (S.apRaceRound === b.round) return true;
+    S.apRaceRound = b.round;
+    return !b.units.some((u) => alive(u) && !u.removed && u.preTurnPos !== undefined && u.preTurnPos !== u.turnPos);
   }
   // 이번 라운드 AP 연출의 단계 목록(밀리초). 화면(sandbox-scene drawTrack)이 단계별로 칸 위치를 계산한다
   function apPresentation(b, turn) {
     const k = timeScale() * 1000, phases = [];
     if (turn && turn.isMoveFollowup) return { phases, total: 0 }; // 이동 후 행동(실험 시스템)은 연출 없이 이어짐
-    if (!apRaceSkipped(b)) phases.push({ name: 'entry', dur: AP_PRESENT.entry * k }, { name: 'advance', dur: apAdvanceDuration(b) * k }, { name: 'hold', dur: AP_PRESENT.hold * k });
-    phases.push({ name: 'lineup', dur: AP_PRESENT.arrange * k }, { name: 'final', dur: AP_PRESENT.arrange * k });
-    return { phases, total: phases.reduce((a, p) => a + p.dur, 0) };
+    // 구형: 라운드 첫 차례에만 AP 게이지가 이전 값 → 이번 라운드 값으로 차오른 뒤(UICreatureTurnApEffect) 턴 순서 바 칸으로 옮겨 간다
+    const race = !apRaceSkipped(b); if (race) phases.push({ name: 'advance', dur: apAdvanceDuration(b) * k }, { name: 'hold', dur: AP_PRESENT.hold * k }, { name: 'lineup', dur: AP_PRESENT.arrange * k });
+    return { phases, race, total: phases.reduce((a, p) => a + p.dur, 0) };
   }
   const ROUND_START_WAIT = 1.0;
   function animDuration(u, name) { try { const c = u._sd && u._sd.tpl.data.clips[name]; if (c && c.dur) return c.dur; } catch (e) { /* 리그 없음 */ } return name === 'move' ? 0.7 : name === 'wait' ? 0.6 : 1.5; }
@@ -399,27 +479,45 @@
   function onEnd() {
     const b = S.battle; if (!b || b._ended) return; b._ended = true;
     stopPlay();
-    const r = L.battle.result(b); S.result = r;
+    const r = L.battle.result(b);
+    // 유니티 coEndRound: 아군 전멸 패배면 결과 처리 전에 되돌리기 선택 바를 먼저 띄운다. 되돌리면 그대로 진행, 취소하면 원래 패배
+    if (r.outcome === 'lose' && rwShouldOfferOnDefeat()) {
+      S.defeatHold = r; emit('battle');
+      setTimeout(() => { if (S.battle === b && S.defeatHold === r && !S.rw && !rwOpen(true)) finishEnd(r); }, 1200); // 쓰러지는 동작을 본 뒤
+      return;
+    }
+    finishEnd(r);
+  }
+  function finishEnd(r) {
+    const b = S.battle; if (!b) return;
+    b._ended = true; S.defeatHold = null; S.result = r;
     logLine('stage', `<b class="${{ win: 'ok', lose: 'bad', stuck: 'warn', error: 'bad', timeout: 'warn' }[r.outcome] || ''}">${OUT_KO[r.outcome] || '전투 종료'}</b> · 행동 ${r.totalActions}`);
     if (r.outcome === 'win') for (const u of b.units) if (isPC(u) && alive(u)) S.anims.set(u.aid, { name: 'win' });
     emit('end', r);
+    if (fixedStage() && setup.stageKey === FIXED_STAGE) { // 웨이브가 끝나면 처음으로(되돌리기로 이전 전투에 돌아갈 수 없다)
+      logLine('stage', `<b>웨이브가 끝났습니다.</b> ${RESTART_MS / 1000}초 뒤 처음 상태로 돌아가 다시 시작합니다.`);
+      setTimeout(() => { if (S.battle === b && S.result === r && !S.rw) startBattle(); }, RESTART_MS);
+    }
   }
   function loop() {
     if (!S.playing) return;
     const b = S.battle; if (!b || b.result) { stopPlay(); return; }
+    if (S.round) { stopPlay(); return; } // 라운드 행동 선택 중: 행동 개시를 기다린다
     let rec;
     // 수동 전투에서는 아군의 대상 선택을 기다리고, 자동 전투에서는 계속 진행한다.
     if (S.pending) { if (S.manual && !S.manual.sel) { stopPlay(); emit('status', '아군 수동 조작: 스킬과 대상을 선택하세요.'); return; } rec = go(); }
     else rec = advance();
     if (!S.playing) return;
+    if (S.round) { stopPlay(); emit('status', '라운드 ' + b.round + ': 전투원을 골라 스킬과 대상을 승인한 뒤 행동 개시를 누르세요.'); return; }
     if (S.manual && !S.manual.sel) { stopPlay(); return; }
     let d = 0;
-    if (rec && rec.type === 'input') d = ROUND_START_WAIT * timeScale() * 1000 + (S.apAnim ? S.apAnim.total : 0); // 라운드 시작 대기 + AP 연출 전체
+    if (rec && rec.type === 'input') d = S.apAnim ? ROUND_START_WAIT * timeScale() * 1000 + S.apAnim.total : 0; // 라운드 시작 대기 + AP 연출 전체
     else if (rec && rec.type === 'action') d = (S.lastAction ? S.lastAction.animDur : 1.5) * 1000; // 행동 동작이 끝날 때까지
     S.timer = setTimeout(loop, d);
   }
   // 수동 조작 중 아군 입력을 기다리는 상태에서 '자동 진행'·'다음 행동'을 누르면, 그 유닛은 라운드 시작 때 자동 전투가 고른 행동으로 실행한다(인게임 AUTO 와 같음)
   function resolveManualByAI() {
+    if (S.round) return startRound(true);
     const m = S.manual; if (!m || m.sel) return false;
     const sel = S.pendingSel || upcomingSel(m.unit); if (!sel) return false;
     m.sel = sel; m.needPlay = false; S.preview = null;
@@ -430,6 +528,7 @@
   function stopPlay() { S.playing = false; if (S.timer) { clearTimeout(S.timer); S.timer = null; } emit('battle'); }
   function stepOnce() {
     if (!S.battle || S.battle.result) return;
+    if (S.round) { startRound(!S.round.ready); return; } // 라운드 선택 중 '다음 행동': 고른 대로(안 고른 전투원은 자동) 행동 개시
     if (S.pending) { if (S.manual && !S.manual.sel && !resolveManualByAI()) { emit('status', '스킬 버튼을 누르고 대상을 찍은 뒤 승인하세요.'); return; } go(); }
     else advance();
   }
@@ -560,9 +659,8 @@
     b.rng.state = sn.rng; b.s = sn.s; if (sn.extraQueue) b.s.extraQueue = sn.extraQueue;
     b.actualKey = sn.actualKey; b.result = sn.result; b.resultReason = sn.resultReason; b.totalTurnCount = sn.totalTurnCount; b.selfTurnCounts = sn.selfTurnCounts; b.totalActions = sn.totalActions; b.apTime = sn.apTime;
   }
-  // ---------------------------------------------------------------- 턴 되돌리기 (V1.34)
-  // 아군 차례가 시작될 때마다 전투 상태를 통째로 기록해 두고, 배속 왼쪽 버튼의 팝업에서 고른 차례로 돌아간다.
-  // 기록 수는 제한이 없지만 한 전투에서 되돌리기는 최대 3회. 돌아간 뒤 그 차례 이후의 기록은 지운다.
+  // ---------------------------------------------------------------- 라운드 기록 (되돌리기용)
+  // 라운드가 시작될 때마다 전투 상태를 통째로 기록해 둔다. 되돌리기는 스테이지당 최대 3회(유니티 BattleRoundRewind.MAX_USES).
   const REWIND_MAX = 3;
   S.history = []; S.rewindLeft = REWIND_MAX;
   function cloneSnapshot(sn) { // snapshot() 결과는 restore() 가 객체를 그대로 끼워 넣으므로, 같은 기록으로 두 번 돌아갈 수 있게 복사본을 만든다
@@ -573,31 +671,106 @@
       unitsArr: sn.unitsArr.slice(), allArr: sn.allArr.slice(), reserve: sn.reserve.map((x) => ({ obj: x.obj, data: Object.assign({}, x.data) })),
       s: Object.assign({}, sn.s), extraQueue: sn.extraQueue ? sn.extraQueue.slice() : null, selfTurnCounts: new Map(sn.selfTurnCounts) });
   }
-  function recordTurn(u) {
-    const b = S.battle; if (!b) return;
+  function recordRound(b) { // 구형: 라운드가 시작되는 순간(행동 예약 전, BattleStart 입구)을 기록한다. 자동·수동 모두
+    b = b || S.battle; if (!b) return;
     const sn = snapshot(b);
-    sn.extra = { round: b.round, waveIndex: b.waveIndex, clock: b.clock || 0, actionCount: b.actionCount, totalRounds: b.totalRounds, clearWave: b.clearWave };
-    S.history.push({ no: S.history.length + 1, round: b.round, unit: u, name: unitName(u), sn, logLen: S.log.length, intents: new Map(S.intents) });
+    sn.extra = { round: b.round, waveIndex: b.waveIndex, waveRound: b.waveRound, clock: b.clock || 0, actionCount: b.actionCount, totalRounds: b.totalRounds, clearWave: b.clearWave };
+    const lead = (b.s.turnList || []).map((t) => t.creature).find((u) => isPC(u) && u.hp > 0) || null;
+    S.history.push({ no: S.history.length + 1, round: b.round, wave: b.waveIndex + 1, unit: lead, name: `웨이브 ${b.waveIndex + 1}`, sn, logLen: S.log.length, intents: new Map(S.intents) });
     emit('history');
   }
-  function rewindTo(index) {
-    const b = S.battle, h = S.history[index]; if (!b || !h) return false;
-    if (S.rewindLeft <= 0) { emit('status', `되돌리기는 한 전투에 ${REWIND_MAX}회까지입니다.`); return false; }
+  // ---------------------------------------------------------------- V1.47: 라운드 되돌리기 — 유니티 클라(BattleRoundRewind / RoundRewindBar)와 같은 방식
+  //  상단 버튼 → 화면 가운데 선택 바(남은 횟수 / ◀ N라운드 ▶ / 취소·되돌리기). ◀▶로 고르는 동안 그 라운드 시작 상태를 바로 화면에 적용해 보여 준다(미리보기).
+  //  되돌리기 = 지금 보이는 라운드로 확정(현재 라운드가 아니면 횟수 1 차감, 그 뒤 기록 삭제), 취소 = 원래 자리(고른 행동 포함)로 복귀.
+  //  미리보기 중 행동 개시·자동 전투를 누르면 지금 보이는 라운드로 확정. 패배하면 선택 바가 자동으로 열리고 방금 진 라운드 시작을 미리 보여 준다.
+  //  고를 수 있는 라운드는 현재 웨이브 안에서만. 버튼은 행동 선택 중(라운드 시작 연출 뒤), 수동 전투, 남은 횟수 1 이상, 이전 라운드 기록이 있을 때만 켜진다.
+  S.rw = null;
+  function rwTargets(defeat) {
+    const b = S.battle; if (!b) return [];
+    const wave = b.waveIndex + 1, list = S.history.map((h, i) => ({ h, i })).filter((x) => x.h.wave === wave);
+    return defeat ? list : list.slice(0, -1); // 평소엔 마지막(지금 라운드 시작)은 '현재'로 대신한다
+  }
+  function rwBlockReason() {
+    const b = S.battle;
+    if (!b) return 'no battle';
+    if (S.rw) return null;
+    if (S.rewindLeft <= 0) return 'no uses left';
+    if (b.result || S.result) return 'result';
+    if (!sysOn('manual')) return 'auto';
+    if (!S.round || S.pending || S.playing) return 'not selecting';
+    if (S.roundIntroUntil && performance.now() < S.roundIntroUntil) return 'round intro';
+    if (!rwTargets(false).length) return 'no snapshot';
+    return null;
+  }
+  function consumeInstantIntro() { if (!S.instantIntro) return false; S.instantIntro = false; return true; }
+  function rwShouldOfferOnDefeat() { // 유니티 ShouldOfferOnDefeat: 아군 전멸 + 남은 횟수 + 현재 웨이브 기록
+    const b = S.battle; if (!b || S.rw || S.rewindLeft <= 0) return false;
+    if (b.units.some((u) => isPC(u) && alive(u))) return false;
+    return rwTargets(true).length > 0;
+  }
+  function rwHome() {
+    const b = S.battle, sn = cloneSnapshot(snapshot(b));
+    sn.extra = { round: b.round, waveIndex: b.waveIndex, waveRound: b.waveRound, clock: b.clock || 0, actionCount: b.actionCount, totalRounds: b.totalRounds, clearWave: b.clearWave };
+    return { home: true, round: b.round, sn, logLen: S.log.length, log: S.log.slice(), intents: new Map(S.intents), sRound: S.round, manual: S.manual, result: S.result, playing: S.playing,
+      dead: b.allUnits.map((u) => [u, u._deathVisualAt, u._deathVisualDone]) };
+  }
+  function rwApply(e) {
+    const b = S.battle; if (!b) return;
     stopPlay();
-    restore(b, cloneSnapshot(h.sn));
-    Object.assign(b, h.sn.extra);
-    S.history.length = index + 1; S.rewindLeft--;
-    if (S.log.length > h.logLen) S.log.splice(0, S.log.length - h.logLen); // 기록 창도 그 시점으로(최신이 앞)
+    restore(b, cloneSnapshot(e.sn)); Object.assign(b, e.sn.extra);
+    if (e.log) S.log = e.log.slice(); // 원래 자리: 기록 창도 그대로(미리보기 중 바뀐 줄 되살림)
+    else if (S.log.length > e.logLen) S.log.splice(0, S.log.length - e.logLen);
     S.lastLog = b.log.length;
-    S.pendingSel = null; S.manual = null; S.preview = null; S.lastPreview = null; S.anims = new Map(); S.lastAction = null; S.result = null; S.apAnim = null; S.forcePause = false;
-    for (const u of b.allUnits) if (u.hp > 0) { u._deathVisualAt = null; u._deathVisualDone = false; }
-    S.intents = new Map(h.intents); for (const u of b.units) if (u.lockedIntent === undefined) u.lockedIntent = null;
-    const rec = { type: 'input', round: b.round, wave: b.waveIndex + 1, turn: b.s.confirmed, actor: { aid: h.unit.aid }, unit: h.unit, rewound: true };
-    logLine('sys', `<b>턴 되돌리기</b> ${h.no}번째 차례(라운드 ${h.round}, ${esc(h.name)})로 돌아갔습니다. 남은 횟수 ${S.rewindLeft}회`);
-    onInput(rec);
-    refreshIntents();
-    emit('rewind'); emit('battle');
-    return true;
+    S.pendingSel = null; S.preview = null; S.lastPreview = null; S.anims = new Map(); S.lastAction = null; S.apAnim = null; S.pending = null; S.apRaceRound = null;
+    S.intents = new Map(e.intents);
+    b._ended = !!(e.home && e.result);
+    if (e.home) {
+      for (const [u, at, done] of e.dead) { u._deathVisualAt = at; u._deathVisualDone = done; }
+      S.round = e.sRound; S.manual = e.manual; S.result = e.result; S.forcePause = true; S.roundIntroUntil = 0; S.instantIntro = false;
+      if (S.manual && S.manual.sel) { try { S.preview = estimateSel(S.manual.unit, S.manual.sel); } catch (err) { S.preview = null; } }
+    } else {
+      for (const u of b.allUnits) if (u.hp > 0) { u._deathVisualAt = null; u._deathVisualDone = false; }
+      S.round = null; S.manual = null; S.result = null; S.forcePause = true; S.instantIntro = true;
+      for (const u of b.units) if (u.lockedIntent === undefined) u.lockedIntent = null;
+      b.manualPCs = sysOn('manual');
+      S.noRecord = true; try { L.battle.battleStart(b); } finally { S.noRecord = false; }
+      if (b.s.phase === 'roundInput') onRoundInput({ type: 'roundInput', round: b.round, wave: b.waveIndex + 1, units: (b.s.roundInput || []).slice(), rewound: true });
+      refreshIntents();
+    }
+    emit('rewind'); emit('battle'); emit('manual');
+  }
+  function rwOpen(defeat) {
+    if (S.rw) return true;
+    if (!defeat && rwBlockReason()) return false;
+    if (defeat && (S.rewindLeft <= 0 || !S.battle)) return false;
+    const t = rwTargets(defeat); if (!t.length) return false;
+    const list = t.map((x) => ({ round: x.h.round, i: x.i, sn: x.h.sn, logLen: x.h.logLen, intents: x.h.intents }));
+    list.push(rwHome());
+    S.rw = { list, applied: list.length - 1, index: defeat ? list.length - 2 : list.length - 1, defeat: !!defeat };
+    if (S.rw.index !== S.rw.applied) rwSync();
+    emit('battle'); return true;
+  }
+  function rwSync() { const R = S.rw; if (!R || R.index === R.applied) return; R.applied = R.index; rwApply(R.list[R.index]); }
+  function rwStep(dir) { const R = S.rw; if (!R) return; R.index = Math.max(0, Math.min(R.list.length - 1, R.index + dir)); rwSync(); emit('battle'); }
+  function rwClose() { // 취소: 원래 자리(고른 행동 포함)로. 패배 때 띄운 바면 원래 패배 처리
+    const R = S.rw; if (!R) return; R.index = R.list.length - 1; rwSync(); S.rw = null;
+    if (R.defeat && S.defeatHold) { finishEnd(S.defeatHold); return; }
+    emit('battle');
+  }
+  function rwConfirm() {
+    const R = S.rw; if (!R) return; S.rw = null;
+    const e = R.list[R.applied];
+    if (!e.home) {
+      S.history.length = e.i + 1; S.rewindLeft = Math.max(0, S.rewindLeft - 1);
+      logLine('sys', `<b>라운드 되돌리기</b> ${e.round}라운드 시작 시점으로 되돌렸습니다. 남은 횟수 ${S.rewindLeft}회`);
+      S.rwBanner = { round: e.round, t0: performance.now() };
+    }
+    if (R.defeat) {
+      if (e.home) { if (S.defeatHold) finishEnd(S.defeatHold); return; } // 현재(패배) 그대로 확정 = 패배
+      S.defeatHold = null;
+      if (!sysOn('manual') && S.battle && !S.battle.result) startPlay(); // 자동 전투 중 패배에서 되돌렸으면 바로 다시 자동 진행(coResumeAuto)
+    }
+    emit('battle');
   }
 
   // 시험 실행: 명중 강제·치명 고정으로 엔진 실행 함수를 돌린 뒤 되돌린다
@@ -701,7 +874,126 @@
     if ((rN.protections || []).length) out.warn.push('가로막기·보호로 실제 피해 대상이 바뀝니다.');
     // 주 대상 = 찍은 대상(없으면 첫 적 대상)
     out.main = out.targets.find((r) => !r.ally && r.dmgN !== undefined && (!out.mainTarget || r.unit === out.mainTarget)) || out.targets.find((r) => !r.ally && r.dmgN !== undefined) || null;
+    markEffects(out, a, tN.events, tC.events);
     return out;
+  }
+  // V1.39: 적용 효과마다 이번 대상에게 실제로 걸리는지 표시. 엔진 시험 실행(명중 강제·치명 없음/있음)에서 실제로 걸린 효과를 모으므로
+  //  대상 조건(바이오로이드·기계, 경장·중장·기동, 보호·공격·지원), 발동 조건, 면역이 그대로 반영된다. 확률 효과는 시험 실행의 주사위에 기대지 않고 '확률'로만 표시.
+  const BODY_KO = ['바이오로이드', '기계(AGS·철충)', '소환물', '설치물'];
+  function condReason(row, units) {
+    const lim = (col, max, names, unitVal) => {
+      const l = (row[col] === undefined ? [] : [].concat(row[col])).map(Number).filter((v) => !Number.isNaN(v));
+      if (!l.length || l.includes(max)) return null;
+      if (units.length && units.some((u) => l.includes(unitVal(u)))) return null;
+      return l.map((v) => names[v] || v).join('·') + '에게만';
+    };
+    if (!units.length) return null;
+    return lim('ApplyActorBodyType', E.ACTOR_BODY_TYPE.__MAX__, BODY_KO, (u) => num(u.table, 'ActorBodyType'))
+      || lim('ApplyActorClassType', E.ACTOR_CLASS.__MAX__, CLASS_KO.map((x) => x + '형'), (u) => num(u.table, 'ActorClassType'))
+      || lim('ApplyActorRoleType', E.ROLE_TYPE.__MAX__, ROLE_KO, (u) => num(u.table, 'RoleType'));
+  }
+  // V1.40: 효과의 발동 조건을 사람이 읽는 문장으로(BuffEffectTriggerApplyCondition 1·2, 값, BuffAttrType 필터). 회색(미적용) 이유와 적용 줄에 함께 보인다.
+  const ENUM_KO = { STAGE_MARKING: '표식', STAGE_SNARE: '이동 불가', STAGE_PROVOKE: '도발', STAGE_AP_STOP: '기절', STAGE_SHIELD_RATIO: '받는 피해 감소', STAGE_SHIELD_VALUE: '방어막',
+    STAGE_IMMUNESHIELD_VALUE: '피해 무효', STAGE_IMMUNESHIELD_TIME: '피해 무효', STAGE_RESURRECT: '전투 속행', STAGE_RESURRECT_RATIO: '전투 속행', STAGE_ADDDAMAGE_RATIO: '추가 피해',
+    STAGE_FIRE_DOT: '화염 지속 피해', STAGE_ICE_DOT: '냉기 지속 피해', STAGE_LIGHTNING_DOT: '전기 지속 피해', STAGE_PHYSICS_DOT: '지속 피해', STAGE_BLOCK_LINE: '열 보호', STAGE_BLOCK_ROW: '행 보호',
+    STAGE_BLOCK_CHARACTER: '지정 보호', STAGE_REFLECTPHYSICS_RATIO_DEFENDER: '반격', STAGE_SUPPORT_ATTACK: '지원 공격', STAGE_CHARCHANGE_LIMITED: '변신', STAGE_CHARCHANGE_PERMANENT: '변신',
+    UI_INFO_NEXTENEMY: '정찰', STAT_SKILL_RATIO: '스킬 위력 증감', STAGE_DOUBLE_ATTACK_RATIO: '2회 공격', STAGE_TOGETHER_ATTACK_ACTIVE_SKILL_1: '협동 공격', STAGE_TOGETHER_ATTACK_ACTIVE_SKILL_2: '협동 공격',
+    STAT_ATK_RATIO: '공격력 증감', STAT_ATK_VALUE: '공격력 증감', STAT_DEF_RATIO: '방어력 증감', STAT_DEF_VALUE: '방어력 증감', STAT_AVOID_RATIO: '회피 증감', STAT_AVOID_VALUE: '회피 증감',
+    STAT_SPEED_RATIO: '행동력 증감', STAT_SPEED_VALUE: '행동력 증감', STAT_RATING_RATIO: '적중 증감', STAT_RATING_VALUE: '적중 증감', STAT_CRITICAL_RATIO: '치명타 증감', STAT_CRITICAL_VALUE: '치명타 증감',
+    STAT_RESFIRE_RATIO: '화염 저항 증감', STAT_RESFIRE_VALUE: '화염 저항 증감', STAT_RESICE_RATIO: '냉기 저항 증감', STAT_RESICE_VALUE: '냉기 저항 증감', STAT_RESLIGHTNING_RATIO: '전기 저항 증감', STAT_RESLIGHTNING_VALUE: '전기 저항 증감', STAT_RANGE_VALUE: '사거리 증감' };
+  const josa = (w, a, b) => { const c = String(w).charCodeAt(String(w).length - 1); return w + (c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? a : b); };
+  const charNameOf = (k) => { const t = L.T('Table_PC', k) || L.T('Table_Monster', k); const n = t ? L.name(t.Name, k) : k; return n.replace(/^\S*\d\S*\s+(?=\S)/, ''); }; // 짧게: 'P-29 린트블룸' → '린트블룸'
+  const keyNameOf = (k) => { const t = L.T('Table_BuffEffect', k); const n = t && t.Name ? L.name(t.Name, '') : ''; if (n && n !== t.Name) return n; const d = ICONS.buffDesc[k] && L.name(ICONS.buffDesc[k][0], ''); try { const dd = window.DETAIL && DETAIL.desc && DETAIL.desc.buffs[k]; if (dd && dd.d && dd.d[0]) return dd.d[0].replace(/\s*\{0\}.*$/, '').replace(/\s*:\s*$/, ''); } catch (e) { /* */ } return d || k; };
+  // 효과 키 → 그 효과를 거는 스킬 이름(조건 문구용): "'하늘을 달리는 기사'(패시브) 효과"처럼 스킬로 부르면 알아보기 쉽다
+  let KEY_SKILL = null;
+  const keySrcName = (k) => {
+    if (!KEY_SKILL) { KEY_SKILL = {}; const lv = L.T('Table_SkillLevel') || {}; for (const id in lv) { const sk = id.replace(/_Lv\d+$/, ''); for (const b of list(lv[id], 'BuffEffectIndex')) if (!KEY_SKILL[b] || (KEY_SKILL[b] !== sk && /_[345]$/.test(sk))) KEY_SKILL[b] = sk; } }
+    const sk = KEY_SKILL[k] && L.T('Table_Skill', KEY_SKILL[k]);
+    if (sk) return `'${L.name(sk.SkillName, '')}'` + (num(sk, 'SkillType') === 1 ? '(패시브)' : '');
+    return `'${keyNameOf(k)}'`;
+  };
+  function enumKo(t, attr) {
+    const n = (L.Ename && L.Ename.BUFFEFFECT_TYPE[t]) || String(t); const ko = ENUM_KO[n] || n;
+    return ko.endsWith('증감') ? ko.replace('증감', attr === 0 ? '증가' : attr === 1 ? '감소' : '증감') : ko;
+  }
+  function condOne(row, s, a) {
+    const ACN = L.Ename.BUFFEFFECT_TRIGGER_APPLY_CONDITION, c = num(row, 'BuffEffectTriggerApplyCondition' + s), name = ACN[c];
+    if (!name || name === 'NONE' || name === '__MAX__') return null;
+    const V = [].concat(row['BuffEffectTriggerApplyConditionValue' + s] ?? []).map(String).filter((v) => v !== '');
+    const subs = [].concat(row['BuffEffectTriggerValue_Sub' + s] ?? []).map(String);
+    const attr = num(row, 'BuffEffectTriggerBuffAttrType' + s);
+    const tgt = num(row, 'BuffEffectTargetType') === 0 ? '자신' : '대상';
+    const who = /_ME(_|$)/.test(name) || name.endsWith('_ME') ? '자신' : /TARGET/.test(name) ? tgt : '';
+    const or = (l) => l.join(subs[0] === 'AND' ? '·' : ' 또는 ');
+    const keys = (and) => [...new Set(V.map(keySrcName))].join(and ? '·' : ' 또는 ');
+    const enums = () => [...new Set(V.map((v) => enumKo(parseInt(v, 10), attr)))];
+    const chars = () => V.map(charNameOf).join(' 또는 ');
+    const pct = (v) => Math.round(parseFloat(v) * 100) + '%';
+    const rowKo = { FRONT: '전열', MID: '중열', BACK: '후열' };
+    let m;
+    switch (name) {
+      case 'IF_BUFFED_ENUM_ME': case 'IF_BUFFED_ENUM_TARGET': return `${josa(who, '이', '가')} ${or(enums())} 상태일 때`;
+      case 'IF_NOT_BUFFED_ENUM_ME': case 'IF_NOT_BUFFED_ENUM_TARGET': return `${josa(who, '이', '가')} ${enums().join('·')} 상태가 아닐 때`;
+      case 'IF_BUFFED_KEY_ME': case 'IF_BUFFED_KEY_TARGET': return `${who}에게 ${keys(false)} 효과가 있을 때`;
+      case 'IF_BUFFED_KEY_ME_TOGETHER': return `자신에게 ${keys(true)} 효과가 모두 있을 때`;
+      case 'IF_NOT_BUFFED_KEY_ME': case 'IF_NOT_BUFFED_KEY_TARGET': return `${who}에게 ${keys(false)} 효과가 없을 때`;
+      case 'IF_NOT_BUFFED_KEY_ME_TOGETHER': case 'IF_ALL_NOT_BUFFED_KEY_TARGET': case 'IF_NOT_BUFFED_KEY_TARGET_TOGETHER': return `${who}에게 ${keys(true)} 효과가 하나도 없을 때`;
+      case 'IF_BUFFED_KEY_MY_PARTY': return `아군 중 ${keys(false)} 효과를 받은 전투원이 있을 때`;
+      case 'IF_BUFFED_KEY_ENEMY_PARTY': return `적 중 ${keys(false)} 효과를 받은 대상이 있을 때`;
+      case 'IFBUFF_STACK_COUNT_ME': case 'IF_BUFF_STACK_COUNT_TARGET': return `${who}에게 ` + V.map((k, i) => `'${keyNameOf(k)}' ${subs[i] || '?'}중첩 이상`).join(' 또는 ') + '일 때';
+      case 'IF_BUFFED_KEY_COUNT_ME': case 'IF_BUFFED_KEY_COUNT_TARGET': return `${who}에게 ${keys(false)} 효과가 ${subs[0] || '?'}개 이상일 때`;
+      case 'SPC_CHAR_IN_BATTLE': return `${josa(chars(), '이', '가')} 전투에 있을 때`;
+      case 'SPC_CHAR_NOT_BATTLE': return `${josa(chars(), '이', '가')} 전투에 없을 때`;
+      case 'SPC_CHAR_TARGET': return `${josa(tgt, '이', '가')} ${chars()}일 때`;
+      case 'HP_RATIO_UP_ME': case 'HP_RATIO_UP_TARGET': return `${who} 체력 ${V.map(pct).join('/')} 이상일 때`;
+      case 'HP_RATIO_DOWN_ME': case 'HP_RATIO_DOWN_TARGET': return `${who} 체력 ${V.map(pct).join('/')} 이하일 때`;
+      case 'HP_RATIO_RANGE_ME': return `체력 ${pct(V[0])}~${pct(V[1])}일 때`;
+      case 'CHECK_COUNT_OTHER_PARTY': return `적이 ${V.join('/')}명일 때`;
+      case 'CHECK_COUNT_MY_PARTY': return `아군이 ${V.join('/')}명일 때`;
+      case 'CHECK_COUNT_ALL_PARTY': return `전투원 전체가 ${V.join('/')}명일 때`;
+      case 'CHECK_COUNT_ROUND': return `${V.join('/')}라운드일 때`;
+      case 'CHECK_COUNT_ROUND_UP': return `${V[0]}라운드 이후`;
+      case 'CHECK_COUNT_ROUND_DOWN': return `${V[0]}라운드까지`;
+      case 'CHECK_ROUND_EVEN_NUMBER': return '짝수 라운드일 때';
+      case 'CHECK_ROUND_ODD_NUMBER': return '홀수 라운드일 때';
+      case 'OURTEAM_NEAR': return '주변에 아군이 있을 때';
+      case 'OURTEAM_NOT_NEAR': return '주변에 아군이 없을 때';
+    }
+    if ((m = /^AT_(FRONT|MID|BACK)_ROW_(ME|TARGET)$/.exec(name))) return `${josa(m[2] === 'ME' ? '자신' : tgt, '이', '가')} ${rowKo[m[1]]}에 있을 때`;
+    if ((m = /^ME_(ATK|DEF|EVD|SPD)_(HIGHER|LOWER)_THEN_TARGET_\1$/.exec(name))) return `자신의 ${{ ATK: '공격력', DEF: '방어력', EVD: '회피', SPD: '행동력' }[m[1]]}이 대상보다 ${m[2] === 'HIGHER' ? '높을' : '낮을'} 때`;
+    return `특수 조건(${name})`;
+  }
+  function condText(row, a) {
+    const l = [condOne(row, '', a), condOne(row, '2', a)].filter(Boolean);
+    return l.length ? l.join(', ') : null;
+  }
+  // 설명 문구가 없는 효과 칸(예: 협동 공격): 효과 종류로 이름을 만든다
+  function typeText(row, i) {
+    const n = (L.Ename && L.Ename.BUFFEFFECT_TYPE[num(row, 'BuffEffectType' + (i + 1))]) || '';
+    const v = str(row, 'BuffEffectValue' + (i + 1));
+    let m;
+    if ((m = /^STAGE_TOGETHER_ATTACK_ACTIVE_SKILL_(\d)$/.exec(n))) { return `${charNameOf(v)} 협동 공격`; }
+    return ENUM_KO[n] ? enumKo(num(row, 'BuffEffectType' + (i + 1)), num(row, 'BuffAttrType')) : '';
+  }
+  const NOSIM = (row, i) => { const n = L.Ename && L.Ename.BUFFEFFECT_TYPE[num(row, 'BuffEffectType' + (i + 1))]; return !!(n && L.buffs && L.buffs.STATUS && L.buffs.STATUS[n] === 'noop'); };
+  function markEffects(out, a, evN, evC) {
+    const col = (evs) => { const m = new Map(); for (const e of evs || []) if (e.t === 'buff' && e.op === 'apply' && e.from === a.aid) { const k = e.key + '|' + e.slot; if (!m.has(k)) m.set(k, new Set()); m.get(k).add(e.unit); } return m; };
+    const mN = col(evN), mC = col(evC);
+    const tgtUnits = out.targets.filter((r) => !r.protectedBy).map((r) => r.unit);
+    const pick = (e) => { const tt = num(e.row, 'BuffEffectTargetType'); return tt === 0 ? [a] : [3, 4, 9].includes(tt) ? tgtUnits.filter((u) => u.type !== a.type) : tgtUnits.filter((u) => u === a || u.type === a.type); };
+    for (const e of out.effects) {
+      const k = e.key + '|' + e.slot, n = mN.get(k), c = mC.get(k);
+      const reason = condReason(e.row, pick(e));
+      e.cond = condText(e.row, a);
+      e.units = [...(n || c || [])].map(byAid).filter(Boolean);
+      if (reason) { e.status = 'off'; e.reason = reason; }
+      else if (e.rate < 1) e.status = 'chance';
+      else if (n) e.status = 'on';
+      else if (c) e.status = 'crit';
+      else { e.status = 'off'; e.reason = e.cond ? '조건: ' + e.cond : num(e.row, 'BuffEffectTriggerType') ? '발동 조건 미충족' : '이번 대상에겐 안 걸림'; }
+    }
+    const ord = { on: 0, crit: 1, chance: 2, off: 3 };
+    out.effects.sort((x, y) => ord[x.status] - ord[y.status]);
   }
   // 스킬에 묶인 효과 목록: {key, name, icon, target(라벨), debuff, rate, turns}
   function effectsOf(a, skill) {
@@ -715,7 +1007,13 @@
         if (!num(row, 'BuffEffectType' + (i + 1))) continue;
         const dk = descs[i]; const dt = dk ? L.name(dk, '') : '';
         const rate = parseFloat(str(row, 'BuffEffectRate' + (i + 1), '0')) || 0;
-        out.push({ key: k, name: buffName(k), text: dt && dt !== dk ? dt : buffName(k), icon: icons[i] || '', target: label, debuff: num(row, 'BuffAttrType') === 1, rate, turns: num(row, 'BuffEffectLeftCount' + (i + 1)) });
+        if (!(rate > 0)) continue; // 확률 0(비어 있음)인 칸은 실제로 걸리지 않는다(V1.39: 중복 표시 수정)
+        // 효과 칸마다 제 설명(정보창과 같은 문구·수치): 값 = BuffEffectValue + (스킬 레벨 - 1) × BuffEffectLevelValue
+        const lv = Math.max(1, skill.level || 1), val = (parseFloat(str(row, 'BuffEffectValue' + (i + 1), '0')) || 0) + (lv - 1) * (parseFloat(str(row, 'BuffEffectLevelValue' + (i + 1), '0')) || 0);
+        let slotText = '';
+        try { if (window.DETAIL && DETAIL.buffDescText && DETAIL.desc && DETAIL.desc.buffs[k] && (DETAIL.desc.buffs[k].d || [])[i]) slotText = DETAIL.buffDescText(a, { key: k, sortIndex: i + 1, attrValue: val }); } catch (e) { slotText = ''; }
+        const bn = L.T('Table_BuffEffect', k) && L.T('Table_BuffEffect', k).Name ? buffName(k) : '';
+        out.push({ slot: i + 1, row, key: k, name: buffName(k), noSim: NOSIM(row, i), text: slotText || (dt && dt !== dk ? dt : '') || typeText(row, i) || bn || buffName(k), icon: icons[i] || '', target: label, debuff: num(row, 'BuffAttrType') === 1, rate, turns: num(row, 'BuffEffectLeftCount' + (i + 1)) });
       }
     }
     return out;
@@ -748,13 +1046,16 @@
     emit('manual');
   }
   function manualChooseMove() { const m = S.manual; if (!m) return; if (hasB(m.unit, 'STAGE_SNARE')) { emit('status', '속박 상태라 이동할 수 없습니다.'); return; } m.mode = 'move'; m.skill = null; m.sel = null; m.hover = null; m.needPlay = false; m.cands = { kind: 'move', cells: L.ai.emptyGridPosList(S.battle, m.unit) }; S.preview = null; emit('manual'); }
-  function manualChooseWait() { const m = S.manual; if (!m) return; m.mode = 'wait'; m.skill = null; m.cands = null; m.sel = { aid: m.unit.aid, skillKey: WAIT, targetAid: 0, targetGridPos: 0 }; m.needPlay = true; S.preview = null; S.lastPreview = null; emit('manual'); }
-  function manualPick(sel) { const m = S.manual; if (!m) return; m.sel = sel; m.hover = null; m.needPlay = sel.skillKey === MOVE || sel.skillKey === WAIT; S.preview = sysOn('preview') && !m.needPlay ? estimateSel(m.unit, sel) : null; S.lastPreview = S.preview ? Object.assign({ aid: m.unit.aid }, S.preview) : null; emit('manual'); }
+  function manualChooseWait() { const m = S.manual; if (!m) return; m.mode = 'wait'; m.skill = null; m.cands = null; m.sel = { aid: m.unit.aid, skillKey: WAIT, targetAid: 0, targetGridPos: 0 }; m.needPlay = true; S.preview = null; S.lastPreview = null; if (S.round) { commitPick(); return; } emit('manual'); }
+  function manualPick(sel) { const m = S.manual; if (!m) return; if (S.round && (sel.skillKey === MOVE || sel.skillKey === WAIT)) { m.sel = sel; commitPick(); return; } m.sel = sel; m.hover = null; m.needPlay = sel.skillKey === MOVE || sel.skillKey === WAIT; S.preview = sysOn('preview') && !m.needPlay ? estimateSel(m.unit, sel) : null; S.lastPreview = S.preview ? Object.assign({ aid: m.unit.aid }, S.preview) : null; emit('manual'); }
   // 행동 개시 버튼: 이동·대기가 확정됐을 때만 실행한다 (SetPlay)
-  function playConfirmed() { const m = S.manual; if (!m || !m.sel || !m.needPlay) return false; go(); if (S.battle && !S.battle.result) startPlay(); return true; }
+  function playConfirmed() { if (S.rw && !S.rw.defeat) rwConfirm(); if (S.round) return startRound(false); const m = S.manual; if (!m || !m.sel || !m.needPlay) return false; go(); if (S.battle && !S.battle.result) startPlay(); return true; }
   // 자동 전투 토글 (GameOption.BattleAuto): 켜면 아군도 자동 전투가 고르고 멈추지 않는다
   function setAuto(on) {
+    if (S.rw && !S.rw.defeat) rwConfirm(); // 미리보기 중 자동 전투 = 지금 보이는 라운드로 확정
     SYS.manual.on = !on; onSystemsChanged('manual');
+    if (S.battle) S.battle.manualPCs = !on; // 다음 라운드부터 적용
+    if (on && S.round) { startRound(true); return; } // 선택 중에 AUTO 를 켜면 이번 라운드도 자동 전투가 나머지를 고른다
     if (on && S.battle && !S.battle.result && !S.playing) startPlay();
   }
   function manualCancelTarget() { const m = S.manual; if (!m) return; m.sel = null; m.hover = null; S.preview = null; S.lastPreview = null; if (m.mode === 'wait') { m.mode = null; m.cands = null; } emit('manual'); }
@@ -773,7 +1074,7 @@
     return false;
   }
   // 승인: 선택을 실행하고, 인게임처럼 다음 아군 턴(또는 멈춤 지점)까지 자동으로 이어 간다
-  function manualExecute() { if (S.manual && S.manual.sel) { go(); if (S.battle && !S.battle.result) startPlay(); } }
+  function manualExecute() { if (S.round) { go(); return; } if (S.manual && S.manual.sel) { go(); if (S.battle && !S.battle.result) startPlay(); } }
 
   // ---------------------------------------------------------------- 기록
   function narrate(rec, logs, a) {
@@ -805,13 +1106,10 @@
     saveSystems();
     if (L.battle) L.battle.turnSpeedMul = sysOn('apSpeed2x') ? 2 : 1;
     if (S.battle) {
-      if (id === 'slotCooldown' && sysOn(id)) for (const u of S.battle.allUnits) for (const sk of u.skills || []) if (slotOf(sk) === 1) { sk.cooldownLeft = 0; sk._cdSkip = false; }
-      if (id === 'noCooldown' && sysOn(id)) for (const u of S.battle.allUnits) for (const sk of u.skills || []) { sk.cooldownLeft = 0; sk._cdSkip = false; }
       refreshIntents();
       if (S.pending) {
         const u = S.pending.unit; S.pendingSel = upcomingSel(u); const sel = S.pendingSel;
-        if (u && S.manual === null && sysOn('manual') && isPC(u)) { S.manual = { unit: u, skill: null, sel: null, mode: null, cands: null, hover: null }; S.preview = null; }
-        else if (S.manual && !sysOn('manual')) { S.manual = null; S.preview = null; }
+        if (S.manual && !sysOn('manual')) { S.manual = null; S.preview = null; }
         else if (!sysOn('preview')) S.preview = null;
         if (S.manual && S.manual.sel && sysOn('preview')) S.preview = estimateSel(u, S.manual.sel);
         S.lastPreview = S.preview ? Object.assign({ aid: u.aid }, S.preview) : null;
@@ -857,8 +1155,8 @@
     toggleSystem(id, on) { SYS[id].on = on; onSystemsChanged(id); }, toggleOpt(id, oid, on) { SYS[id].opts.find((x) => x.id === oid).on = on; onSystemsChanged(id); },
     get PCS() { return PCS; }, get PCMAP() { return PCMAP; }, get MOBS() { return MOBS; }, get MOBMAP() { return MOBMAP; }, get ICONS() { return ICONS; }, get SPRITES() { return SPRITES; },
     setup, S, on, emit, load, get inspected() { return inspected; }, inspect, saveSetup, defaultSetup, newAllySpec, squadSpecs, enemyWave,
-    STAGE_MODES, stageRow, stageKeys, stageName, stageWaveCount, setStage, clearStage, enemySummary, applySetupJson, decodeSetupParam,
-    startBattle, resetBattle, stepOnce, startPlay, stopPlay, go, rewindTo, REWIND_MAX,
+    STAGE_MODES, stageRow, stageKeys, stageName, stageWaveCount, MAIN_CHAPTERS, chapterLabel, chapterStages, setStage, clearStage, useFixedStage, FIXED_STAGE, enemySummary, applySetupJson, decodeSetupParam, urlSetupApplied,
+    startBattle, resetBattle, stepOnce, startPlay, stopPlay, go, REWIND_MAX, rwOpen, rwStep, rwClose, rwConfirm, rwBlockReason, startRound, manualSelectUnit,
     manualChooseSkill, manualChooseMove, manualChooseWait, manualPick, manualCancelTarget, manualHover, manualClickUnit, manualClickCell, manualExecute, manualCandidates, playConfirmed, setAuto, isAuto: () => !sysOn('manual'),
     estimate, estimateSel, computeIntent, intentMarkers, describeSel, describeAction, effectsOf,
     pcName, mobName, unitName, skillName, buffName, slotOf, cooldownTurns, activeSkills, alive, isPC, isMob, speedOf, hasB, byAid, skillIcon, tbarIcon, timeScale, verifySame, logLine,

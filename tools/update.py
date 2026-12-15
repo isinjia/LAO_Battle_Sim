@@ -79,6 +79,16 @@ def main():
         r = subprocess.run([py, '-I', os.path.join(HERE, script), proj])
         if r.returncode:
             sys.exit(f'{script} failed')
+    # 2026-12-02: 라운드제 엔진(LAO_Battle_Sim_Round 이식본) 자료도 같은 방식으로 뽑는다
+    print('\n> extract_extra.py')
+    if subprocess.run([py, '-I', os.path.join(HERE, 'extract_extra.py'), proj]).returncode:
+        sys.exit('extract_extra.py failed')
+    print('\n> node lua_from_client.js')
+    try:
+        if subprocess.run(['node', os.path.join(HERE, 'lua_from_client.js'), proj]).returncode:
+            print('!! lua_from_client.js failed: data/lua.json keeps the Assets/LuaAI plain copy')
+    except FileNotFoundError:
+        print('!! node not found: data/lua.json keeps the Assets/LuaAI plain copy (install Node.js and run again)')
 
     base = json.load(open(PORT_INFO, encoding='utf-8')) if os.path.isfile(PORT_INFO) else {'revision': None, 'files': {}}
     changed = []

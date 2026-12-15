@@ -50,8 +50,10 @@
     // 유닛 -> 리그 이름 (없으면 null)
     rigOf(unit) {
       if (!unit) return null;
-      if (unit.type === 'CHARACTER') return (window.SD_CHARMAP && SD_CHARMAP[unit.key]) || null;
-      // 철충: MOB_MP_NightChick_TU2 -> e_NightChick_N (접미사가 달라도 모델은 같다)
+      if (unit.type === 'CHARACTER') return (window.SD_CHARMAP && SD_CHARMAP[unit.key]) || (window.SD_CHARMAP_MOCK && SD_CHARMAP_MOCK[unit.key]) || null; // 코드 테스트 예비 전투원(V1.51)은 편성 화면에만 쓴다
+      // 철충: 유니티 몬스터 표의 모델(MonsterModelID) 대응이 있으면 그것을 쓴다(예: MOB_MP_NightChickMEX_TU -> e_NightChickM_N)
+      if (window.SD_MOBMODEL && SD_MOBMODEL[unit.key]) return SD_MOBMODEL[unit.key];
+      // 그 밖: MOB_MP_NightChick_TU2 -> e_NightChick_N (접미사가 달라도 모델은 같다)
       const m = /^MOB_MP_([A-Za-z0-9]+)_([A-Za-z0-9]+)$/.exec(unit.key || '');
       if (!m || !window.SD_MOBRIGS) return null;
       const stem = m[1];

@@ -51,8 +51,10 @@
     }
     const [l, t, r, bt] = b, sw = src.width, sh = src.height;
     if (o.type === 1 && (l || t || r || bt)) {
-      const cw = Math.max(0, sw - l - r), ch = Math.max(0, sh - t - bt), dw = Math.max(0, w - l - r), dh = Math.max(0, h - t - bt);
-      const parts = [[0, 0, l, t, x, y, l, t], [l, 0, cw, t, x + l, y, dw, t], [sw - r, 0, r, t, x + w - r, y, r, t], [0, t, l, ch, x, y + t, l, dh], [l, t, cw, ch, x + l, y + t, dw, dh], [sw - r, t, r, ch, x + w - r, y + t, r, dh], [0, sh - bt, l, bt, x, y + h - bt, l, bt], [l, sh - bt, cw, bt, x + l, y + h - bt, dw, bt], [sw - r, sh - bt, r, bt, x + w - r, y + h - bt, r, bt]];
+      // 가운데 폭·높이가 0인 그림은 NGUI 처럼 경계 한 줄을 늘려 채운다
+      const cx0 = sw - l - r > 0 ? l : Math.min(l, sw - 1), cy0 = sh - t - bt > 0 ? t : Math.min(t, sh - 1);
+      const cw = Math.max(1, sw - l - r), ch = Math.max(1, sh - t - bt), dw = Math.max(0, w - l - r), dh = Math.max(0, h - t - bt);
+      const parts = [[0, 0, l, t, x, y, l, t], [cx0, 0, cw, t, x + l, y, dw, t], [sw - r, 0, r, t, x + w - r, y, r, t], [0, cy0, l, ch, x, y + t, l, dh], [cx0, cy0, cw, ch, x + l, y + t, dw, dh], [sw - r, cy0, r, ch, x + w - r, y + t, r, dh], [0, sh - bt, l, bt, x, y + h - bt, l, bt], [cx0, sh - bt, cw, bt, x + l, y + h - bt, dw, bt], [sw - r, sh - bt, r, bt, x + w - r, y + h - bt, r, bt]];
       for (const p of parts) if (p[2] > 0 && p[3] > 0 && p[6] > 0 && p[7] > 0) ctx.drawImage(src, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
     } else if (o.type === 2) { // 바둑판
       ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip(); for (let yy = y; yy < y + h; yy += sh) for (let xx = x; xx < x + w; xx += sw) ctx.drawImage(src, xx, yy);
@@ -115,7 +117,8 @@
         ctx.transform(s * m[0], -s * m[2], -s * m[1], s * m[3], W / 2 + ox + (o.org[0] + dx) * s, H / 2 - oy - (o.org[1] + dy) * s);
         x = lr[0]; y = -lr[3]; w = lr[2] - lr[0]; h = lr[3] - lr[1];
       }
-      if (o.kind === 'sprite') {
+      if (o.kind === 'sprite' && self.texture) { ctx.save(); ctx.globalAlpha = alpha; ctx.drawImage(self.texture, x, y, w, h); ctx.restore(); } // 아틀라스 대신 낱장 그림(전투원 인벤 아이콘 등)
+      else if (o.kind === 'sprite') {
         const name = self.sprite || o.sprite; const isWhite = color[0] > 0.98 && color[1] > 0.98 && color[2] > 0.98;
         drawSprite(ctx, Object.assign({}, o, { sprite: name }), x, y, w, h, isWhite ? null : rgb(color), alpha, self.fill !== undefined ? self.fill : o.fill, o.flip);
       } else if (o.kind === 'label') {

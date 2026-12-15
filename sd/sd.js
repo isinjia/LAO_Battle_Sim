@@ -759,7 +759,14 @@
     // bones between the held pose (fT/fQ/fS) and the clip's, eased over fadeD seconds
     blend() {
       const w0 = Math.min(1, this.fadeT / this.fadeD);
-      if (w0 >= 1) { this.fadeD = 0; return; }
+      if (w0 >= 1) {
+        // fade done: bones the new clip does not key still hold the last blended value (attack pose mixed in),
+        // so rebuild the pose from rest + clip once (fixes e.g. Constantia's left leg staying bent after atk)
+        this.fadeD = 0;
+        const t = this.tpl; this.T.set(t.restT); this.Q.set(t.restQ); this.S.set(t.restS);
+        this.apply();
+        return;
+      }
       const w = w0 * w0 * (3 - 2 * w0), v = 1 - w;
       const T = this.T, Q = this.Q, S = this.S, fT = this.fT, fQ = this.fQ, fS = this.fS;
       for (let i = 0; i < T.length; i++) { T[i] = fT[i] * v + T[i] * w; S[i] = fS[i] * v + S[i] * w; }

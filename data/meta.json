@@ -1,7 +1,7 @@
 {
  "projectPath": "E:\\LAO\\1_Onestre_QA",
  "svnRevision": 15593,
- "extractedAt": "2026-10-21 12:17",
+ "extractedAt": "2026-11-05 12:10",
  "logicPortRevision": 15569,
  "logicChanged": [
   {
@@ -10,5 +10,6 @@
    "revision": 15572,
    "author": "lao.client"
   }
- ]
+ ],
+ "extractedBy": "테이블 편집기"
 }

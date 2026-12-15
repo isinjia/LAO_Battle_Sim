@@ -520,7 +520,7 @@
   let claudeStatus = window.claude && window.claude.use ? 'pending' : 'local', claudeTools = false, claudeErr = '', claudePerm = '', claudePermAll = '', claudeWaitMs = 0;
   // framed inside the claude.ai viewer, or opened on its own (top-level: every use() resolves null)
   const claudeFramed = (() => { try { return window.top !== window.self; } catch (e) { return true; } })();
-  const RULES = `너는 "라스트오리진" 전투 시뮬레이터를 조작하는 QA 도우미야. 이 페이지는 Unity 클라이언트의 전투 리뉴얼(AP 게이지) 로직을 포팅한 엔진으로 전투를 돌린다.
+  const RULES = `너는 "라스트오리진" 전투 시뮬레이터를 조작하는 QA 도우미야. 이 페이지는 Unity 클라이언트의 구형 라운드제 전투 로직(라운드 시작 AP 회복 상한 20, AP 10 이상이면 행동, 라운드당 최대 2행동)을 포팅한 엔진으로 전투를 돌린다.
 도구로 스테이지를 찾고(list_stages), 전투원을 찾고(list_characters), 분대를 설정하고(set_squad), 시뮬레이션을 돌린다(run_simulation, sweep_stages). 결과의 outcome은 win/lose/stuck(진행불가: 실제 게임의 멈춤 버그에 대응)/error(엔진 예외: 실제 클라이언트 크래시 후보)/timeout이다.
 규칙: 반복 횟수는 사용자가 정하지 않으면 run_simulation 50, sweep_stages 20으로 한다. sweep_stages는 한 번에 최대 40개 스테이지. 숫자는 도구 결과에 있는 값만 말하고 추측하지 마. 답은 한국어로 짧게, 결론 먼저, 그다음 근거 수치, 마지막에 다음에 해볼 실험 1~2개.`;
   function stageBrief(s) { return { key: s.key, mode: s.mode, idx: s.idx, name: s.name, chapter: s.chapter, waves: s.waves }; }
@@ -590,7 +590,7 @@
       if (!m) return;
       META = m;
       const warn = (m.logicChanged || []).length;
-      $('verInfo').innerHTML = `전투 리뉴얼(AP) · 데이터 r${esc(m.svnRevision)} (${esc(m.extractedAt)}) · 전투 로직 r${esc(m.logicPortRevision)} 기준` +
+      $('verInfo').innerHTML = `라운드제(구형) 전투 · 데이터 r${esc(m.svnRevision)} (${esc(m.extractedAt)}) · 전투 로직 r${esc(m.logicPortRevision)} 기준` +
         (warn ? `<span class="verwarn" title="${esc(m.logicChanged.map((c) => c.file + (c.revision ? ' r' + c.revision : '')).join(', '))}">로직 변경 ${warn}건 미반영</span>` : '');
     }).catch(() => {});
     defaultSquad();

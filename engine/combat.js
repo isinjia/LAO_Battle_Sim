@@ -841,6 +841,7 @@
   // skill cooldown (Skill.cs:58-108, renewal)
   // =====================================================================================
   function startCooldown(skill, battle) {
+    if (!(LOSim.C && LOSim.C.RENEWAL)) { skill.cooldownLeft = 0; skill._cdSkip = false; return; } // 라운드제(구버전): 스킬 쿨타임 없음
     const cd = Math.max(0, battle && battle.hooks && battle.hooks.cooldownTurns ? battle.hooks.cooldownTurns(skill) : num(lt(skill), 'CooldownTurn'));
     skill.cooldownLeft = cd;
     skill._cdSkip = cd > 0; // the use turn itself is not counted
@@ -1130,6 +1131,9 @@
       targetList = r.units;
     }
     if (isOwnerTurn) startCooldown(skill, battle); // 2204
+    // 라운드제(구버전) Creature.DoTurnAction 2067-2219: 확정된 스킬의 소모 AP(ADJUST_AP 반영)를 피해 계산 전에 깎는다.
+    //   battle.js 가 본 행동에만 opts.payAp 를 넘긴다(반격·지원·예약·재행동은 AP를 쓰지 않음).
+    if (opts.payAp) opts.payAp(LOSim.ai && LOSim.ai.adjustedAP ? LOSim.ai.adjustedAP(unit, skill) : num(l, 'NeedActionPoint'));
     res.ok = true;
     unit.stats.actions++;
     unit.stats.skillUse[skill.key] = (unit.stats.skillUse[skill.key] || 0) + 1;
@@ -1151,6 +1155,7 @@
     unit.flags.lastMainTarget = res.mainTarget; unit.flags.lastTargets = res.otherTargets;
     res.targets = ati.targets.slice();
     res.protections = ati.ss.map((p) => ({ original: p.target, protector: p.block, eff: p.eff }));
+    if (battle.logEnabled && ati.ss.length) log(battle, 'protect', { pairs: ati.ss.map((p) => [p.target && p.target.aid != null ? p.target.aid : p.target, p.block && p.block.aid != null ? p.block.aid : p.block]) }); // 짝 측정용: 누가 누구를 대신 맞았나(기록 켤 때만)
 
     // BattleState_Round*Turn: CenterTargetGrid = TargetGridPos when the action has a target grid, else -1 (buffs *_GRID)
     unit.flags.centerTargetGrid = ati.gridList.length > 0 && sel.gridPos !== undefined ? sel.gridPos : -1;
@@ -1196,7 +1201,8 @@
     }
 
     // ---- next derived action (counter / chain attack) ----
-    res.extraActions = extraActions(battle, unit, res, opts);
+    // 라운드제(구버전)는 반격·협동·지원 공격을 battle.js 의 coBattleAI 이식부가 직접 고른다.
+    res.extraActions = LOSim.C && LOSim.C.RENEWAL ? extraActions(battle, unit, res, opts) : [];
     return res;
   }
   const isSummonOf = (s) => num(lt(s), 'IsSummonSkill') === 1;
@@ -1211,11 +1217,13 @@
 
     // delay skill (6556-6601): reserve and stop
     const dType = num(tbl, 'DelaySkillType');
-    if (num(tbl, 'IsDelaySkill') > 0 && (dType === 0 || dType === 2)) {
+    const renewal = !!(LOSim.C && LOSim.C.RENEWAL);
+    // 라운드제(구버전) Creature.cs:6397: DelaySkillType 0(라운드) 만. 대상 유닛이 죽어 있으면 대상·칸 둘 다 비운다(255).
+    if (num(tbl, 'IsDelaySkill') > 0 && (dType === 0 || (renewal && dType === 2))) {
       let targetUnit = null, targetPos = 255;
       if (sel.target) {
         if (alive(sel.target)) { if (tt === TT.ENEMY || tt === TT.OUR) targetUnit = sel.target; else targetPos = sel.gridPos; }
-        else targetPos = sel.gridPos;
+        else if (renewal) targetPos = sel.gridPos;
       } else targetPos = sel.gridPos;
       const count = Math.max(0, num(tbl, 'DelaySkillRound'));
       const reserve = {
@@ -1365,8 +1373,7 @@
         if (a !== t && a.type !== t.type && !hasBuff(a, BT.BARRIER_PIERCE)) { // 7049 damage reduction %
           let sr = bval(t, BT.STAGE_SHIELD_RATIO);
           if (1 < sr) sr = 1;
-          const mx = f32(gv('MAX_STAGE_SHIELD_RATIO', 0));
-          sr = sr < mx ? sr : mx;
+          if (LOSim.C && LOSim.C.RENEWAL) { const mx = f32(gv('MAX_STAGE_SHIELD_RATIO', 0)); sr = sr < mx ? sr : mx; } // 개편판 전용 상한
           dmg = dmg * f32(1 - sr);
         }
         if (hasBuff(a, BT.DEF_DMG_ADD)) { let d = attr(a, VT.ABS, AT.DEF); if (d < 0) d = 0; dmg += d * bval(a, BT.DEF_DMG_ADD); } // 7066
@@ -1401,7 +1408,8 @@
         }
         if (rate <= 0) total = 0; // 7178
         total = total + total * bval(t, BT.STAGE_ADDDAMAGE_RATIO); // 7184
-        const sh = absorbShields(battle, t, total, a, res); // 7189-7255
+        // 라운드제(구버전) Creature.cs:7042: 공격자가 BARRIER_PIERCE 면 방어막(IMMUNESHIELD_VALUE/DEF_DAMAGE_REDUCE)을 건너뛴다.
+        const sh = hasBuff(a, BT.BARRIER_PIERCE) && !(LOSim.C && LOSim.C.RENEWAL) ? { total, absorbed: 0 } : absorbShields(battle, t, total, a, res); // 7189-7255
         total = sh.total;
         if (sh.absorbed > 0) { hit.shield = true; hit.absorbed = sh.absorbed; }
         let v = f32(f32(1 - f32(f32(a.hp) / f32(maxHp(a)))) * bval(a, BT.STAGE_DAMAGEAMP_BYHP_ME)); // 7263
@@ -1444,7 +1452,9 @@
       eraseByTrigger(battle, a, TR.USE_SKILL_ENEMY);
       trig(battle, TR.AFTER_COUNTER, tctx());
     }
-    if (isAssist && !isCounter) { // 7485
+    if (isAssist && !isCounter && !(LOSim.C && LOSim.C.RENEWAL)) { // 라운드제(구버전) Creature.cs:7328-7339
+      trig(battle, opts.assistType === 'together' ? TR.AFTER_TOGETHER_ATTACK_PASSIVE : TR.AFTER_SUPPORT_ATTACK_PASSIVE, tctx({ skill: null }));
+    } else if (isAssist && !isCounter) { // 7485 (개편판 연쇄공격)
       const slot = slotOf(skill);
       if (slot === 1) trig(battle, TR.AFTER_CHAIN_ATTACK_SKILL_1_GIVER, tctx({ skill: null }));
       else if (slot === 2) trig(battle, TR.AFTER_CHAIN_ATTACK_SKILL_2_GIVER, tctx({ skill: null }));
