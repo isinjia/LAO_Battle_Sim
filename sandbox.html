@@ -2,7 +2,8 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<script>/* 모드별 주소(V1.56): /battle/ · /code/ · /equip/ · /report/ 로 열면 그림·자료는 한 칸 위(사이트 뿌리)에서 받는다 */(function () { var m = location.pathname.match(/\/(battle|code|equip|report)\/?$/); if (m) document.write('<base href="' + location.pathname.slice(0, m.index + 1) + '">'); })();</script>
+<script>/* 모드별 주소(V1.56): /battle/ · /code/ · /equip/ · /report/ 로 열면 그림·자료는 한 칸 위(사이트 뿌리)에서 받는다 */(function () { var m = location.pathname.match(/\/(battle|code|equip|report)\/?$/); if (m) { document.write('<base href="' + location.pathname.slice(0, m.index + 1) + '">'); document.documentElement.className += ' mode-page'; document.title = { battle: '전투 시뮬레이션', code: '코드 테스트', equip: '장비 도감', report: '배틀 리포트' }[m[1]] + ' - 업데이트 미리보기'; } })();</script>
+<style>/* V1.58: 모드 주소로 열면 대문을 한 번도 그리지 않고 검은 바탕에 불러오는 표시만 둔다 */html.mode-page #lobby { background: #000 !important; } html.mode-page #lobby::before { display: none; } html.mode-page #lobby > * { display: none !important; }html.mode-page #lobby::after { content: ''; position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border: 4px solid rgba(247,193,5,.18); border-top-color: #f7c105; border-radius: 50%; animation: lbspin .8s linear infinite; }@keyframes lbspin { to { transform: rotate(360deg); } }</style>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>라스트오리진 업데이트 미리보기</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&display=swap">
@@ -202,7 +203,7 @@ td.n, th.n { text-align: right; }
   // 대문(V1.50): 처음엔 대문부터. V1.54 부터 주소 끝으로 모드에 바로 들어가는 기능은 없앴다(새로고침하면 늘 대문).
   const lobby = $('lobby'), codeHost = $('codeMode'), extraHost = $('extraMode');
   $('lobbyVer').textContent = HELP.VERSION;
-  lobby.querySelectorAll('img[data-src]').forEach((im) => { im.src = im.dataset.src; }); // 대문 그림(모드 주소에서도 뿌리 기준으로 받게 스크립트로 건다)
+  if (!document.documentElement.classList.contains('mode-page')) lobby.querySelectorAll('img[data-src]').forEach((im) => { im.src = im.dataset.src; }); // 대문 그림(모드 주소에서도 뿌리 기준으로 받게 스크립트로 건다)
   // 모드별 주소(V1.56): 모드마다 따로 주소가 있다(사이트 뿌리 아래 battle/ · code/ · equip/ · report/). 그 주소로 열거나 새로고침하면
   //  그 모드가 바로 열리고, 대문 주소(뿌리 · sandbox.html)는 언제나 대문이다. 대문 카드를 누르면 주소가 모드 주소로, 대문으로 돌아가면 대문 주소로 바뀐다.
   //  예전 주소 끝(#report 등)은 쓰지 않고 지운다.
