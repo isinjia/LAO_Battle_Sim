@@ -2,6 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
+<script>/* 모드별 주소(V1.56): /battle/ · /code/ · /equip/ · /report/ 로 열면 그림·자료는 한 칸 위(사이트 뿌리)에서 받는다 */(function () { var m = location.pathname.match(/\/(battle|code|equip|report)\/?$/); if (m) document.write('<base href="' + location.pathname.slice(0, m.index + 1) + '">'); })();</script>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>라스트오리진 업데이트 미리보기</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&display=swap">
@@ -164,12 +165,12 @@ td.n, th.n { text-align: right; }
 </head>
 <body>
 <div id="lobby">
-  <div class="lb-head"><img class="lb-logo" src="ui/lobby/logo.png" alt="라스트오리진"><div class="lb-sub">업데이트 미리보기</div></div>
+  <div class="lb-head"><img class="lb-logo" data-src="ui/lobby/logo.png" alt="라스트오리진"><div class="lb-sub">업데이트 미리보기</div></div>
   <div class="lb-cards">
-    <button class="lb-card" id="modeBattle" disabled title="전투 시뮬레이션"><span class="in"><img src="ui/lobby/card_battle.jpg" alt=""><span class="shade"></span><span class="no">01</span><span class="ttl"><i>BATTLE SIMULATION</i><b>전투 시뮬레이션</b></span><span class="go"></span></span></button>
-    <button class="lb-card" id="modeCode" disabled title="코드 테스트"><span class="in"><img src="ui/lobby/card_code.jpg" alt=""><span class="shade"></span><span class="no">02</span><span class="ttl"><i>CODE TEST</i><b>코드 테스트</b></span><span class="go"></span></span></button>
-    <button class="lb-card" id="modeEquip" disabled title="장비 도감"><span class="in"><img src="ui/lobby/card_equip.jpg" alt=""><span class="shade"></span><span class="no">03</span><span class="ttl"><i>EQUIPMENT BOOK</i><b>장비 도감</b></span><span class="go"></span></span></button>
-    <button class="lb-card" id="modeReport" disabled title="배틀 리포트"><span class="in"><img src="ui/lobby/card_report.jpg" alt=""><span class="shade"></span><span class="no">04</span><span class="ttl"><i>BATTLE REPORT</i><b>배틀 리포트</b></span><span class="go"></span></span></button>
+    <button class="lb-card" id="modeBattle" disabled title="전투 시뮬레이션"><span class="in"><img data-src="ui/lobby/card_battle.jpg" alt=""><span class="shade"></span><span class="no">01</span><span class="ttl"><i>BATTLE SIMULATION</i><b>전투 시뮬레이션</b></span><span class="go"></span></span></button>
+    <button class="lb-card" id="modeCode" disabled title="코드 테스트"><span class="in"><img data-src="ui/lobby/card_code.jpg" alt=""><span class="shade"></span><span class="no">02</span><span class="ttl"><i>CODE TEST</i><b>코드 테스트</b></span><span class="go"></span></span></button>
+    <button class="lb-card" id="modeEquip" disabled title="장비 도감"><span class="in"><img data-src="ui/lobby/card_equip.jpg" alt=""><span class="shade"></span><span class="no">03</span><span class="ttl"><i>EQUIPMENT BOOK</i><b>장비 도감</b></span><span class="go"></span></span></button>
+    <button class="lb-card" id="modeReport" disabled title="배틀 리포트"><span class="in"><img data-src="ui/lobby/card_report.jpg" alt=""><span class="shade"></span><span class="no">04</span><span class="ttl"><i>BATTLE REPORT</i><b>배틀 리포트</b></span><span class="go"></span></span></button>
   </div>
   <div class="lb-foot"><span id="lobbyStatus">자료 불러오는 중…</span><span class="v" id="lobbyVer"></span></div>
 </div>
@@ -202,15 +203,26 @@ td.n, th.n { text-align: right; }
   // 대문(V1.50): 처음엔 대문부터. V1.54 부터 주소 끝으로 모드에 바로 들어가는 기능은 없앴다(새로고침하면 늘 대문).
   const lobby = $('lobby'), codeHost = $('codeMode'), extraHost = $('extraMode');
   $('lobbyVer').textContent = HELP.VERSION;
-  // 새로고침(F5)·주소로 열기는 언제나 대문부터(V1.54). 모드는 주소에 남기지 않고, 예전 주소 끝(#report 등)이 붙어 와도 지운다.
-  const PATH = () => location.pathname + location.search;
-  const go = () => { if (location.hash) history.replaceState(null, '', PATH()); };
-  const showLobby = () => { if (window.SQUAD && SQUAD.alone) SQUAD.dock(); codeHost.hidden = true; extraHost.hidden = true; extraHost.innerHTML = ''; lobby.hidden = false; go(); };
-  const enterBattle = (nav) => { if (window.SQUAD && SQUAD.alone) SQUAD.dock(); codeHost.hidden = true; extraHost.hidden = true; extraHost.innerHTML = ''; lobby.hidden = true; go(); };
+  lobby.querySelectorAll('img[data-src]').forEach((im) => { im.src = im.dataset.src; }); // 대문 그림(모드 주소에서도 뿌리 기준으로 받게 스크립트로 건다)
+  // 모드별 주소(V1.56): 모드마다 따로 주소가 있다(사이트 뿌리 아래 battle/ · code/ · equip/ · report/). 그 주소로 열거나 새로고침하면
+  //  그 모드가 바로 열리고, 대문 주소(뿌리 · sandbox.html)는 언제나 대문이다. 대문 카드를 누르면 주소가 모드 주소로, 대문으로 돌아가면 대문 주소로 바뀐다.
+  //  예전 주소 끝(#report 등)은 쓰지 않고 지운다.
+  const MODES = ['battle', 'code', 'equip', 'report'];
+  const modeOf = () => { const m = location.pathname.match(/\/(battle|code|equip|report)\/?$/); return m ? m[1] : null; };
+  const ROOT = (() => { const m = location.pathname.match(/\/(battle|code|equip|report)\/?$/); return m ? location.pathname.slice(0, m.index + 1) : location.pathname.replace(/[^/]*$/, ''); })();
+  const LOBBY_URL = modeOf() ? ROOT : location.pathname; // 대문으로 열었으면 그 주소 그대로(로컬 sandbox.html · 배포 뿌리)
+  let routing = true; // 처음 준비 중이거나 뒤로·앞으로 단추로 바뀐 주소를 따라갈 때는 주소를 바꾸지 않는다(준비가 끝나면 route() 가 false 로)
+  const go = (mode) => {
+    const url = (mode ? ROOT + mode + '/' : LOBBY_URL) + location.search;
+    if (routing) { if (location.hash) history.replaceState(null, '', url); return; }
+    if (location.pathname + location.search !== url || location.hash) history.pushState(null, '', url);
+  };
+  const showLobby = () => { if (window.SQUAD && SQUAD.alone) SQUAD.dock(); codeHost.hidden = true; extraHost.hidden = true; extraHost.innerHTML = ''; lobby.hidden = false; go(null); };
+  const enterBattle = (nav) => { if (window.SQUAD && SQUAD.alone) SQUAD.dock(); codeHost.hidden = true; extraHost.hidden = true; extraHost.innerHTML = ''; lobby.hidden = true; go('battle'); };
   // 장비 도감·배틀 리포트(V1.54): 전체 화면 칸 하나에 그 목업을 띄운다. 뒤로 가기는 대문으로
-  const enterExtra = (mod, hash, nav) => { if (window.SQUAD && SQUAD.alone) SQUAD.dock(); codeHost.hidden = true; lobby.hidden = true; extraHost.innerHTML = ''; extraHost.hidden = false; mod.enter(extraHost, () => showLobby()); go(); };
+  const enterExtra = (mod, hash, nav) => { if (window.SQUAD && SQUAD.alone) SQUAD.dock(); codeHost.hidden = true; lobby.hidden = true; extraHost.innerHTML = ''; extraHost.hidden = false; mod.enter(extraHost, () => showLobby()); go(hash.slice(1)); };
   const enterEquip = (nav) => window.EQUIP && enterExtra(EQUIP, '#equip', nav === true), enterReport = (nav) => window.REPORT && enterExtra(REPORT, '#report', nav === true);
-  const enterCode = (nav) => { if (WM.wins.squad && !WM.wins.squad.hidden) WM.hide(WM.wins.squad); extraHost.hidden = true; extraHost.innerHTML = ''; lobby.hidden = true; codeHost.hidden = false; SQUAD.standalone(codeHost, () => showLobby()); go(); };
+  const enterCode = (nav) => { if (WM.wins.squad && !WM.wins.squad.hidden) WM.hide(WM.wins.squad); extraHost.hidden = true; extraHost.innerHTML = ''; lobby.hidden = true; codeHost.hidden = false; SQUAD.standalone(codeHost, () => showLobby()); go('code'); };
   $('modeBattle').addEventListener('click', () => enterBattle());
   $('modeCode').addEventListener('click', () => enterCode());
   $('modeEquip').addEventListener('click', () => enterEquip()); $('modeReport').addEventListener('click', () => enterReport());
@@ -306,7 +318,10 @@ td.n, th.n { text-align: right; }
   new ResizeObserver(() => SCENE.fit()).observe(sceneEl);
   setStatus('');
   $('lobbyStatus').textContent = '모드를 고르세요'; $('modeBattle').disabled = false; $('modeCode').disabled = false; $('modeEquip').disabled = !window.EQUIP; $('modeReport').disabled = !window.REPORT;
-  go(); // 대문부터 시작
+  // 모드 주소로 열었으면 준비가 끝난 뒤 그 모드로(V1.56). 뒤로·앞으로 단추도 주소에 맞춰 화면을 바꾼다
+  const route = () => { routing = true; try { const m = modeOf(); if (m === 'battle') enterBattle(); else if (m === 'code') enterCode(); else if (m === 'equip') enterEquip(); else if (m === 'report') enterReport(); else if (lobby.hidden) showLobby(); else go(null); } finally { routing = false; } };
+  window.addEventListener('popstate', route);
+  route();
   if (window.SDL) SDL.init().then((ok) => { if (!ok) setStatus('캐릭터 이미지를 불러오지 못했습니다. 다시 실행해 주세요.'); });
 })();
 </script>

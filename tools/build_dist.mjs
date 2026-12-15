@@ -118,6 +118,8 @@ async function main() {
     }
   }
   fs.writeFileSync(htmlFile, html);
+  // 모드별 주소(V1.56): battle/ · code/ · equip/ · report/ 에 같은 페이지를 둔다(정적 배포에서 새로고침해도 열리게). 자산은 페이지가 <base> 로 뿌리에서 받는다
+  for (const m of ['battle', 'code', 'equip', 'report']) { fs.mkdirSync(path.join(OUT, m), { recursive: true }); fs.writeFileSync(path.join(OUT, m, 'index.html'), html); }
   console.log(`dist: 코드 ${scripts.length}개${PLAIN ? ' (압축 없음)' : ` 압축·난독화 (${Math.round(before / 1024)} KB -> ${Math.round(after / 1024)} KB)`}, 이미지 ${packed}개 마스킹, 불필요 파일 ${dropped}개 제외`);
 }
 

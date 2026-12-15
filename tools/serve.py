@@ -18,6 +18,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=ROOT, **kw)
 
+    # 모드별 주소(V1.56): /battle/ · /code/ · /equip/ · /report/ 는 sandbox.html 을 그대로 내보낸다(배포판은 빌드가 같은 파일을 만든다)
+    def translate_path(self, path):
+        import re
+        if re.match(r'^/(battle|code|equip|report)/?(\?.*)?$', path): path = '/sandbox.html'
+        return super().translate_path(path)
+
     def end_headers(self):
         self.send_header('Cache-Control', 'no-store')
         super().end_headers()

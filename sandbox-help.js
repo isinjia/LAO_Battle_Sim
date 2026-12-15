@@ -174,8 +174,11 @@
   document.addEventListener('keydown', (ev) => { if (ev.key === 'F1') { ev.preventDefault(); HELP.open(HELP.current || 'start'); } });
 
   // ---------------------------------------------------------------- 버전과 패치노트
-  HELP.VERSION = 'V1.55';
+  HELP.VERSION = 'V1.56';
   HELP.NOTES = [
+    { version: 'V1.56', date: '2026-12-15', items: [
+      '모드마다 따로 주소가 생겼습니다(뒤에 battle/ · code/ · equip/ · report/). 그 주소로 열거나 새로고침하면 그 모드가 바로 열리고, 대문 주소는 언제나 대문입니다. 대문 카드를 누르면 주소도 그 모드 주소로 바뀌고, 브라우저의 뒤로 · 앞으로 단추도 따라 움직입니다.',
+    ] },
     { version: 'V1.55', date: '2026-12-15', items: [
       '배포판에서 대문 그림 · 장비 아이콘 · 장비 도감 자료가 빠져 보이지 않던 문제를 고쳤습니다.',
       '이름을 "업데이트 미리보기"로 바꿨습니다(대문 · 창 제목 · 위 막대).',
