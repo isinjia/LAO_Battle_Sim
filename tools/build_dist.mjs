@@ -23,7 +23,7 @@ async function loadTool(name, version, entry) {
 
 // 담을 파일·폴더
 // ui/ 는 통째로 담는다(대문 그림·장비 아이콘·화면 배치 json 등, 새 화면이 늘어도 빠지지 않게). ui/face 는 쓰지 않아 뺀다
-const FILES = ['index.html', 'sandbox.html', 'sd/sd.js', 'sd/charmap.js'];
+const FILES = ['sandbox.html', 'sd/sd.js', 'sd/charmap.js']; // V1.60: 대문 페이지(index.html)는 배포하지 않는다
 const DIRS = ['engine', 'data', 'sd/chars', 'sd/mobs', 'ui'];
 const SKIP = (rel) => /^ui\/face(\/|$)/.test(rel);
 // 페이지(HTML·CSS)가 직접 거는 그림은 브라우저가 되돌릴 수 없어 마스킹하지 않는다
@@ -128,7 +128,13 @@ async function main() {
   }
   fs.writeFileSync(htmlFile, html);
   // 모드별 주소(V1.56): battle/ · code/ · equip/ · report/ 에 같은 페이지를 둔다(정적 배포에서 새로고침해도 열리게). 자산은 페이지가 <base> 로 뿌리에서 받는다
+  // V1.60: 대문은 배포하지 않는다. 모드 페이지에서 대문 화면 내용(로고·카드)을 빼고(불러오는 동안 검은 바탕으로만 쓴다),
+  //  뿌리 페이지(sandbox.html)와 대문 그림(ui/lobby)을 지워 뿌리 주소·옛 주소로는 404 가 나게 한다
+  const lobbyRe = /<div id="lobby">[\s\S]*?\n<\/div>\r?\n(?=<div id="codeMode")/;
+  if (!lobbyRe.test(html)) throw new Error('대문 화면 자리를 찾지 못했습니다');
+  html = html.replace(lobbyRe, '<div id="lobby"></div>\n').replace(/url\(ui\/lobby\/[^)]*\)/g, 'none');
   for (const m of ['battle', 'code', 'equip', 'report']) { fs.mkdirSync(path.join(OUT, m), { recursive: true }); fs.writeFileSync(path.join(OUT, m, 'index.html'), html); }
+  fs.rmSync(htmlFile); fs.rmSync(path.join(OUT, 'ui', 'lobby'), { recursive: true, force: true });
   console.log(`dist: 코드 ${scripts.length}개${PLAIN ? ' (압축 없음)' : ` 압축·난독화 (${Math.round(before / 1024)} KB -> ${Math.round(after / 1024)} KB)`}, 이미지 ${packed}개 마스킹, 불필요 파일 ${dropped}개 제외, 작은 자료 ${Math.round(Object.values(trimmed.sizes).reduce((a, b) => a + b, 0) / 1024)} KB, 가벼운 자료 ${Math.round(Object.values(liteRes.sizes).reduce((a, b) => a + b, 0) / 1024)} KB`);
 }
 

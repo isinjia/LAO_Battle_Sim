@@ -203,7 +203,8 @@ td.n, th.n { text-align: right; }
   C.on('status', setStatus);
   // 대문(V1.50): 처음엔 대문부터. V1.54 부터 주소 끝으로 모드에 바로 들어가는 기능은 없앴다(새로고침하면 늘 대문).
   const lobby = $('lobby'), codeHost = $('codeMode'), extraHost = $('extraMode');
-  $('lobbyVer').textContent = HELP.VERSION;
+  const lb = (id) => $(id) || document.createElement('i'); // 대문 요소(배포판 모드 페이지에는 없다, V1.60)
+  lb('lobbyVer').textContent = HELP.VERSION;
   if (!document.documentElement.classList.contains('mode-page')) lobby.querySelectorAll('img[data-src]').forEach((im) => { im.src = im.dataset.src; }); // 대문 그림(모드 주소에서도 뿌리 기준으로 받게 스크립트로 건다)
   // 모드별 주소(V1.56): 모드마다 따로 주소가 있다(사이트 뿌리 아래 battle/ · code/ · equip/ · report/). 그 주소로 열거나 새로고침하면
   //  그 모드가 바로 열리고, 대문 주소(뿌리 · sandbox.html)는 언제나 대문이다. 대문 카드를 누르면 주소가 모드 주소로, 대문으로 돌아가면 대문 주소로 바뀐다.
@@ -224,9 +225,9 @@ td.n, th.n { text-align: right; }
   const enterExtra = (mod, hash, nav) => { if (window.SQUAD && SQUAD.alone) SQUAD.dock(); codeHost.hidden = true; lobby.hidden = true; extraHost.innerHTML = ''; extraHost.hidden = false; mod.enter(extraHost, null); go(hash.slice(1)); }; // V1.57: 대문으로 돌아가는 단추 없음
   const enterEquip = (nav) => window.EQUIP && enterExtra(EQUIP, '#equip', nav === true), enterReport = (nav) => window.REPORT && enterExtra(REPORT, '#report', nav === true);
   const enterCode = (nav) => { if (WM.wins.squad && !WM.wins.squad.hidden) WM.hide(WM.wins.squad); extraHost.hidden = true; extraHost.innerHTML = ''; lobby.hidden = true; codeHost.hidden = false; SQUAD.standalone(codeHost, null); go('code'); };
-  $('modeBattle').addEventListener('click', () => enterBattle());
-  $('modeCode').addEventListener('click', () => enterCode());
-  $('modeEquip').addEventListener('click', () => enterEquip()); $('modeReport').addEventListener('click', () => enterReport());
+  lb('modeBattle').addEventListener('click', () => enterBattle());
+  lb('modeCode').addEventListener('click', () => enterCode());
+  lb('modeEquip').addEventListener('click', () => enterEquip()); lb('modeReport').addEventListener('click', () => enterReport());
   // ESC(V1.54): 맨 위 창·팝업을 하나씩 닫는다. 입력 칸에 커서가 있어도 동작.
   //  대문: 무반응. 배틀 리포트: 전투 결과 상세 창은 닫지 않고 바로 대문으로.
   //  장비 도감·코드 테스트: 떠 있는 것을 닫고, 더 닫을 게 없으면 대문으로.
@@ -290,7 +291,7 @@ td.n, th.n { text-align: right; }
   $('helpMenu').innerHTML = HELP.TOPICS.map((t) => `<button class="menu-item" data-help="${t.id}">${t.name}</button>`).join('');
   $('layoutReset').addEventListener('click', () => WM.resetLayout());
   $('layoutScene').addEventListener('click', () => { const w = WM.wins.scene; w.x = 0; w.y = 0; w.w = Math.max(640, $('workspace').clientWidth - 380); w.h = Math.max(360, Math.round(w.w * 9 / 16) + 30); w.scale = 1; WM.apply(w); WM.save(); });
-  try { await C.load(); await UI.load(); } catch (e) { console.error(e); setStatus('전투 자료를 불러오지 못했습니다. 다시 실행해 주세요.'); $('lobbyStatus').textContent = '전투 자료를 불러오지 못했습니다. 다시 실행해 주세요.'; return; }
+  try { await C.load(); await UI.load(); } catch (e) { console.error(e); setStatus('전투 자료를 불러오지 못했습니다. 다시 실행해 주세요.'); lb('lobbyStatus').textContent = '전투 자료를 불러오지 못했습니다. 다시 실행해 주세요.'; return; }
   if (window.DETAIL) DETAIL.setNewType(C.sysOn('buffView2')); // 정보창 효과 목록 방식은 저장된 실험 설정(버프 보기2)을 따른다
   const ws = $('workspace'), WW = ws.clientWidth, WH = ws.clientHeight;
   const sceneW = Math.max(640, WW - 380), sceneH = Math.min(WH - 270, Math.round(sceneW * 9 / 16) + 30);
@@ -316,7 +317,7 @@ td.n, th.n { text-align: right; }
   SCENE.mount(sceneEl);
   new ResizeObserver(() => SCENE.fit()).observe(sceneEl);
   setStatus('');
-  $('lobbyStatus').textContent = '모드를 고르세요'; $('modeBattle').disabled = false; $('modeCode').disabled = false; $('modeEquip').disabled = !window.EQUIP; $('modeReport').disabled = !window.REPORT;
+  lb('lobbyStatus').textContent = '모드를 고르세요'; lb('modeBattle').disabled = false; lb('modeCode').disabled = false; lb('modeEquip').disabled = !window.EQUIP; lb('modeReport').disabled = !window.REPORT;
   // 모드 주소로 열었으면 준비가 끝난 뒤 그 모드로(V1.56). 뒤로·앞으로 단추도 주소에 맞춰 화면을 바꾼다
   const route = () => { routing = true; try { const m = modeOf(); if (m === 'battle') enterBattle(); else if (m === 'code') enterCode(); else if (m === 'equip') enterEquip(); else if (m === 'report') enterReport(); else if (lobby.hidden) showLobby(); else go(null); } finally { routing = false; } };
   window.addEventListener('popstate', route);
