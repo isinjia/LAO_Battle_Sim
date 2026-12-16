@@ -17,7 +17,7 @@
   }
   const rgb = (c) => `rgb(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)})`;
   UI.load = async function () {
-    for (const w of [1920, 2340, 2400]) { try { UI.layouts[w] = await (await fetch('ui/layout_' + w + '.json', { cache: 'no-store' })).json(); } catch (e) { /* 없음 */ } }
+    for (const w of [1920, 2340, 2400]) { try { UI.layouts[w] = await (await fetch('ui/layout_' + w + '.json', { cache: window.DATA_CACHE || 'no-store' })).json(); } catch (e) { /* 없음 */ } }
   };
   // 두 기준 너비에서 계산된 앵커 위치의 변화량으로 임의 해상도의 앵커를 계산한다.
   UI.layout = (key) => {

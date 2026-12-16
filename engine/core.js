@@ -71,8 +71,8 @@
   LOSim.load = async function (base = 'data/') {
     const files = ['stages', 'units', 'skills', 'buffs', 'loc', 'lua'];
     const out = {};
-    await Promise.all(files.map(async (f) => { out[f] = await (await fetch(base + f + '.json', { cache: 'no-store' })).json(); })); // 자료가 다시 추출되면 바로 반영되도록 캐시를 쓰지 않는다
-    try { out.extra = await (await fetch(base + 'extra.json', { cache: 'no-store' })).json(); } catch (e) { out.extra = null; }
+    await Promise.all(files.map(async (f) => { out[f] = await (await fetch(base + f + '.json', { cache: (typeof window !== 'undefined' && window.DATA_CACHE) || 'no-store' })).json(); })); // 자료가 다시 추출되면 바로 반영되도록 캐시를 쓰지 않는다
+    try { out.extra = await (await fetch(base + 'extra.json', { cache: (typeof window !== 'undefined' && window.DATA_CACHE) || 'no-store' })).json(); } catch (e) { out.extra = null; }
     LOSim.data = out;
     return out;
   };

@@ -40,7 +40,7 @@
 
   // ---------------------------------------------------------------- 자료
   (async function load() {
-    const get = async (p) => { try { return await (await fetch(p, { cache: 'no-store' })).json(); } catch (e) { return null; } };
+    const get = async (p) => { try { return await (await fetch(p, { cache: window.DATA_CACHE || 'no-store' })).json(); } catch (e) { return null; } };
     const lay = await get('ui/layout_squad.json'); M.lay = lay ? lay['1920'] : null;
     M.text = await get('ui/share_text.json'); M.items = await get('ui/items.json') || {};
     if (M.ready && !M.store.length) { M.store = defaultStore(MK.order); if (!BAT()) M.save(); }

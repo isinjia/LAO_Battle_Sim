@@ -1139,9 +1139,9 @@
   // ---------------------------------------------------------------- 시작
   async function load() {
     restoreSystems();
-    await L.load('data/');
-    try { ICONS = await (await fetch('data/icons.json', { cache: 'no-store' })).json(); } catch (e) { /* 아이콘 없이 진행 */ }
-    try { SPRITES = await (await fetch('ui/sprites.json', { cache: 'no-store' })).json(); } catch (e) { /* 스프라이트 정보 없이 진행 */ }
+    await L.load(window.DATA_DIR || 'data/');
+    try { ICONS = await (await fetch((window.DATA_DIR || 'data/') + 'icons.json', { cache: window.DATA_CACHE || 'no-store' })).json(); } catch (e) { /* 아이콘 없이 진행 */ }
+    try { SPRITES = await (await fetch('ui/sprites.json', { cache: window.DATA_CACHE || 'no-store' })).json(); } catch (e) { /* 스프라이트 정보 없이 진행 */ }
     buildIndexes();
     if (!applySetupFromUrl() && !restoreSetup()) defaultSetup(); // 주소 인자(setup=)가 있으면 그것을 쓰고 저장한다
     emit('loaded');

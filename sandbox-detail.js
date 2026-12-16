@@ -29,8 +29,8 @@
   const d2 = (v) => { const t = Math.trunc(Math.round((Number(v) || 0) * 100000) / 1000) / 100; return String(+t.toFixed(2)); }; // 소수 둘째 자리 버림. 부동소수 오차(-0.29×100 = -28.9999…)는 먼저 걷어 낸다
 
   DETAIL.load = async function () {
-    try { DETAIL.data = await (await fetch('ui/detail.json', { cache: 'no-store' })).json(); } catch (e) { DETAIL.data = { loc: {}, buffGroups: [], mobInfo: {}, buffDescFmt: {} }; }
-    try { DETAIL.desc = await (await fetch('data/skilldesc.json', { cache: 'no-store' })).json(); } catch (e) { DETAIL.desc = { skills: {}, buffs: {} }; }
+    try { DETAIL.data = await (await fetch('ui/detail.json', { cache: window.DATA_CACHE || 'no-store' })).json(); } catch (e) { DETAIL.data = { loc: {}, buffGroups: [], mobInfo: {}, buffDescFmt: {} }; }
+    try { DETAIL.desc = await (await fetch((window.DATA_DIR || 'data/') + 'skilldesc.json', { cache: window.DATA_CACHE || 'no-store' })).json(); } catch (e) { DETAIL.desc = { skills: {}, buffs: {} }; }
   };
   DETAIL.load();
 

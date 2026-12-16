@@ -390,7 +390,7 @@
       }, { passive: false });
     }
     host.appendChild(E.el);
-    if (!E.data) { try { E.data = await (await fetch('ui/equip_book.json', { cache: 'no-store' })).json(); } catch (e) { E.data = { has: {}, sources: {} }; } }
+    if (!E.data) { try { E.data = await (await fetch('ui/equip_book.json', { cache: window.DATA_CACHE || 'no-store' })).json(); } catch (e) { E.data = { has: {}, sources: {} }; } }
     E.tip = null; E.toast = null; E.sortOpen = false; build(); draw();
     setTimeout(draw, 600);
   };

@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { trimData } from './trim_data.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(ROOT, 'dist');
@@ -88,6 +89,9 @@ async function main() {
   let dropped = 0;
   for (const rel of ['sd/chars', 'sd/mobs']) for (const f of fs.readdirSync(path.join(OUT, rel))) if (/\.a\d+\.js$/.test(f) || /\.a35\.webp$/.test(f)) { fs.rmSync(path.join(OUT, rel, f)); dropped++; }
   const packed = packImages();
+  // 작은 자료(V1.59): 배포판이 처음에 받는 전투 자료에서 쓰지 않는 행을 덜어 낸 사본. 원래 자료(data/)는 주소 인자(setup=)용으로 남긴다
+  const trimmed = trimData(path.join(ROOT, 'data'), path.join(OUT, 'data_min'));
+  { const f = path.join(OUT, 'ui', 'layout_squad.json'), j = JSON.parse(fs.readFileSync(f, 'utf8')); fs.writeFileSync(f, JSON.stringify({ 1920: j['1920'] })); } // 편성 화면 목업은 1920 배치만 쓴다
 
   const htmlFile = path.join(OUT, 'sandbox.html');
   let html = fs.readFileSync(htmlFile, 'utf8').replace(/<!--[\s\S]*?-->/g, '');
@@ -120,7 +124,7 @@ async function main() {
   fs.writeFileSync(htmlFile, html);
   // 모드별 주소(V1.56): battle/ · code/ · equip/ · report/ 에 같은 페이지를 둔다(정적 배포에서 새로고침해도 열리게). 자산은 페이지가 <base> 로 뿌리에서 받는다
   for (const m of ['battle', 'code', 'equip', 'report']) { fs.mkdirSync(path.join(OUT, m), { recursive: true }); fs.writeFileSync(path.join(OUT, m, 'index.html'), html); }
-  console.log(`dist: 코드 ${scripts.length}개${PLAIN ? ' (압축 없음)' : ` 압축·난독화 (${Math.round(before / 1024)} KB -> ${Math.round(after / 1024)} KB)`}, 이미지 ${packed}개 마스킹, 불필요 파일 ${dropped}개 제외`);
+  console.log(`dist: 코드 ${scripts.length}개${PLAIN ? ' (압축 없음)' : ` 압축·난독화 (${Math.round(before / 1024)} KB -> ${Math.round(after / 1024)} KB)`}, 이미지 ${packed}개 마스킹, 불필요 파일 ${dropped}개 제외, 작은 자료 ${Math.round(Object.values(trimmed.sizes).reduce((a, b) => a + b, 0) / 1024)} KB`);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
