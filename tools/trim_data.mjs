@@ -11,7 +11,8 @@ import path from 'node:path';
 
 export const KEEP_STAGES = ['Ch01Stage05'];
 
-export function trimData(srcDir, outDir) {
+// opts(가벼운 자료용): pcs·items·mobs 를 주면 모든 전투원·장비 대신 그것만 시작점으로 삼고, 전투원 표(units.json)도 닿은 행만 남긴다
+export function trimData(srcDir, outDir, opts = {}) {
   const rd = (f) => JSON.parse(fs.readFileSync(path.join(srcDir, f + '.json'), 'utf8'));
   const D = { stages: rd('stages'), units: rd('units'), skills: rd('skills'), buffs: rd('buffs'), lua: rd('lua'), icons: rd('icons'), skilldesc: rd('skilldesc'), extra: rd('extra') };
 
@@ -28,10 +29,12 @@ export function trimData(srcDir, outDir) {
   for (const k of Object.keys(D.skills.Table_SkillLevel)) { const m = k.match(/^(.*)_Lv\d+$/); if (m) { if (!lvBySkill.has(m[1])) lvBySkill.set(m[1], []); lvBySkill.get(m[1]).push(k); } }
 
   const seen = new Set(); // '표|키'
+  const tokens = new Set(); // 따라가며 읽은 글자 값 전부(전투원 표·말 표를 덜어 낼 때 씀)
   const keepLv = new Set(), keepLua = new Set();
   const queue = [];
   const reach = (k) => {
     if (typeof k !== 'string' || !k) return;
+    tokens.add(k);
     for (const t of owner.get(k) || []) { const id = t + '|' + k; if (!seen.has(id)) { seen.add(id); queue.push([t, k]); } }
     if (lvBySkill.has(k)) for (const lk of lvBySkill.get(k)) if (!keepLv.has(lk)) { keepLv.add(lk); scan(D.skills.Table_SkillLevel[lk]); }
     if (D.lua[k] !== undefined && !keepLua.has(k)) { keepLua.add(k); const src = typeof D.lua[k] === 'string' ? D.lua[k] : JSON.stringify(D.lua[k]); for (const w of src.match(/[A-Za-z_][A-Za-z0-9_]*/g) || []) reach(w); }
@@ -45,10 +48,11 @@ export function trimData(srcDir, outDir) {
   }
 
   // 시작점: 모든 전투원·장비·소환물, 남길 스테이지
-  for (const k of Object.keys(graph.PC)) reach(k);
-  for (const k of Object.keys(graph.ItemEquip)) reach(k);
-  for (const k of Object.keys(graph.Summon)) reach(k);
-  for (const k of Object.keys(D.units.Table_CoreLink || {})) scan(D.units.Table_CoreLink[k]);
+  const lite = !!opts.pcs;
+  for (const k of opts.pcs || Object.keys(graph.PC)) reach(k);
+  for (const k of opts.items || Object.keys(graph.ItemEquip)) reach(k);
+  for (const k of opts.mobs || []) reach(k);
+  if (!lite) { for (const k of Object.keys(graph.Summon)) reach(k); for (const k of Object.keys(D.units.Table_CoreLink || {})) scan(D.units.Table_CoreLink[k]); }
   const stageRows = {};
   for (const k of KEEP_STAGES) { const r = D.stages.Table_MapStage[k]; if (r) { stageRows[k] = r; scan(r); } }
   while (queue.length) { const [t, k] = queue.shift(); scan(graph[t][k]); }
@@ -58,9 +62,17 @@ export function trimData(srcDir, outDir) {
   const skillKeys = new Set([...seen].filter((s) => s.startsWith('Skill|')).map((s) => s.slice(6)));
   const buffKeys = new Set([...seen].filter((s) => s.startsWith('BuffEffect|')).map((s) => s.slice(11)));
 
+  function liteUnits() { // 큰 표(전투원·적·장비 등)는 닿은 키만, 작은 표(경험치·전역 값·코어 링크 보너스)는 그대로
+    const out = {};
+    for (const [t, rows] of Object.entries(D.units)) {
+      if (['Table_PCExp', 'Table_GlobalValue', 'Table_CoreLinkBonus'].includes(t)) { out[t] = rows; continue; }
+      out[t] = pick(rows, (k) => tokens.has(k) || (t === 'Table_PCPromotionBonus' && [...(opts.pcs || [])].some((p) => k.startsWith('PromotionBonus_' + p + '_'))));
+    }
+    return out;
+  }
   const out = {
     stages: Object.assign({}, D.stages, { Table_MapStage: stageRows, Table_MapStageEW: {}, Table_MapStageIW: {}, Table_MobGroup: pick(D.stages.Table_MobGroup, has('MobGroup')), Table_MobGroupIW: pick(D.stages.Table_MobGroupIW, has('MobGroupIW')) }),
-    units: D.units,
+    units: lite ? liteUnits() : D.units,
     skills: Object.assign({}, D.skills, { Table_SkillGroup: pick(D.skills.Table_SkillGroup, has('SkillGroup')), Table_Skill: pick(D.skills.Table_Skill, has('Skill')), Table_SkillLevel: pick(D.skills.Table_SkillLevel, (k) => keepLv.has(k)) }),
     buffs: { Table_BuffEffect: pick(D.buffs.Table_BuffEffect, has('BuffEffect')) },
     lua: pick(D.lua, (k) => keepLua.has(k)),
@@ -74,7 +86,8 @@ export function trimData(srcDir, outDir) {
   fs.mkdirSync(outDir, { recursive: true });
   const sizes = {};
   for (const [f, v] of Object.entries(out)) { const s = JSON.stringify(v); fs.writeFileSync(path.join(outDir, f + '.json'), s); sizes[f] = s.length; }
-  for (const f of ['loc', 'meta']) if (fs.existsSync(path.join(srcDir, f + '.json'))) { fs.copyFileSync(path.join(srcDir, f + '.json'), path.join(outDir, f + '.json')); sizes[f] = fs.statSync(path.join(outDir, f + '.json')).size; }
+  if (lite) { const loc = rd('loc'); const keep = pick(loc, (k) => tokens.has(k)); fs.writeFileSync(path.join(outDir, 'loc.json'), JSON.stringify(keep)); }
+  for (const f of lite ? ['meta'] : ['loc', 'meta']) if (fs.existsSync(path.join(srcDir, f + '.json'))) { fs.copyFileSync(path.join(srcDir, f + '.json'), path.join(outDir, f + '.json')); sizes[f] = fs.statSync(path.join(outDir, f + '.json')).size; }
   return { sizes, counts: { 스킬: skillKeys.size, 효과: buffKeys.size, 스킬레벨: keepLv.size, 적: [...seen].filter((s) => s.startsWith('Monster|')).length, 인공지능: keepLua.size } };
 }
 

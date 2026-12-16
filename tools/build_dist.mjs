@@ -75,7 +75,7 @@ function packImages() {
   });
   // 되돌리기 켜기: 다른 스크립트보다 먼저 실행되는 인라인 스크립트
   const htmlFile = path.join(OUT, 'sandbox.html');
-  fs.writeFileSync(htmlFile, fs.readFileSync(htmlFile, 'utf8').replace('<head>', '<head>\n<script>window.PACK=1</script>'));
+  fs.writeFileSync(htmlFile, fs.readFileSync(htmlFile, 'utf8').replace('<head>', '<head>\n<script>window.PACK=1;window.BUILD="' + Date.now().toString(36) + '"</script>'));
   return files;
 }
 
@@ -91,6 +91,11 @@ async function main() {
   const packed = packImages();
   // 작은 자료(V1.59): 배포판이 처음에 받는 전투 자료에서 쓰지 않는 행을 덜어 낸 사본. 원래 자료(data/)는 주소 인자(setup=)용으로 남긴다
   const trimmed = trimData(path.join(ROOT, 'data'), path.join(OUT, 'data_min'));
+  // 가벼운 자료(V1.59): 장비 도감·배틀 리포트 주소는 전투를 하지 않으니 보여 줄 것만 담는다
+  //  - 리포트 예시 기록의 아군 5명·적 6종(sandbox-report.js MOCK_ALLY · MOCK_FOES 와 맞춰 둘 것), 장비 도감에 넣은 장비(ui/equip_pick.json)
+  const LITE_PCS = ['Char_BR_PA00EL_N', 'Char_BR_Amy_N', 'Char_PECS_MightyR_N', 'Char_3P_ConstantiaS2_N', 'Char_3P_Daphne_N'];
+  const LITE_MOBS = ['MOB_MP_NightChickEX_TU', 'MOB_MP_NightChickMEX_TU', 'MOB_MP_NightChickSP_N', 'MOB_MP_NightChickSI_TU2', 'MOB_MP_NightChickDE_TU2', 'MOB_MP_BigChickEX_TU'];
+  const liteRes = trimData(path.join(ROOT, 'data'), path.join(OUT, 'data_lite'), { pcs: LITE_PCS, mobs: LITE_MOBS, items: JSON.parse(fs.readFileSync(path.join(ROOT, 'ui', 'equip_pick.json'), 'utf8')) });
   { const f = path.join(OUT, 'ui', 'layout_squad.json'), j = JSON.parse(fs.readFileSync(f, 'utf8')); fs.writeFileSync(f, JSON.stringify({ 1920: j['1920'] })); } // 편성 화면 목업은 1920 배치만 쓴다
 
   const htmlFile = path.join(OUT, 'sandbox.html');
@@ -115,7 +120,7 @@ async function main() {
     }
     // 페이지 안의 인라인 스크립트도 같이(되돌리기 스위치 한 줄은 제외)
     for (const m of [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]) {
-      if (/^\s*window\.PACK=1\s*$/.test(m[1])) continue;
+      if (/^\s*window\.PACK=1;window\.BUILD="\w+"\s*$/.test(m[1])) continue;
       const out = await squeeze(m[1], '인라인 스크립트');
       html = html.replace(m[0], () => '<script>' + out + '</script>');
       inline++;
@@ -124,7 +129,7 @@ async function main() {
   fs.writeFileSync(htmlFile, html);
   // 모드별 주소(V1.56): battle/ · code/ · equip/ · report/ 에 같은 페이지를 둔다(정적 배포에서 새로고침해도 열리게). 자산은 페이지가 <base> 로 뿌리에서 받는다
   for (const m of ['battle', 'code', 'equip', 'report']) { fs.mkdirSync(path.join(OUT, m), { recursive: true }); fs.writeFileSync(path.join(OUT, m, 'index.html'), html); }
-  console.log(`dist: 코드 ${scripts.length}개${PLAIN ? ' (압축 없음)' : ` 압축·난독화 (${Math.round(before / 1024)} KB -> ${Math.round(after / 1024)} KB)`}, 이미지 ${packed}개 마스킹, 불필요 파일 ${dropped}개 제외, 작은 자료 ${Math.round(Object.values(trimmed.sizes).reduce((a, b) => a + b, 0) / 1024)} KB`);
+  console.log(`dist: 코드 ${scripts.length}개${PLAIN ? ' (압축 없음)' : ` 압축·난독화 (${Math.round(before / 1024)} KB -> ${Math.round(after / 1024)} KB)`}, 이미지 ${packed}개 마스킹, 불필요 파일 ${dropped}개 제외, 작은 자료 ${Math.round(Object.values(trimmed.sizes).reduce((a, b) => a + b, 0) / 1024)} KB, 가벼운 자료 ${Math.round(Object.values(liteRes.sizes).reduce((a, b) => a + b, 0) / 1024)} KB`);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
